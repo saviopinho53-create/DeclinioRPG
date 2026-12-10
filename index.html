@@ -154,7 +154,7 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <button onclick="openRollerModal()" class="btn-danger px-3 py-1.5 text-xs rounded-sm">
+          <button onclick="openRollerModal()" class="btn-roll px-3 py-1.5 text-xs rounded-sm">
             🎲 Rolador
           </button>
           <button onclick="openRulesModal()" class="btn-tactical px-2.5 py-1.5 text-xs rounded-sm">
@@ -336,8 +336,8 @@
                 <button onclick="adjustResource('pvCurrent', -5)" class="btn-accent-pv px-2 py-1 text-xs rounded-sm no-print">-5</button>
                 <button onclick="adjustResource('pvCurrent', -1)" class="btn-accent-pv px-2.5 py-1 text-xs rounded-sm no-print">-1</button>
                 <input type="number" id="pv-current-input" oninput="setResource('pvCurrent', this.value)" class="dossier-input w-16 py-1 text-center font-mono text-base font-black rounded-sm" />
-                <button onclick="adjustResource('pvCurrent', 1)" class="btn-tactical px-2.5 py-1 text-xs rounded-sm no-print">+1</button>
-                <button onclick="adjustResource('pvCurrent', 5)" class="btn-tactical px-2 py-1 text-xs rounded-sm no-print">+5</button>
+                <button onclick="adjustResource('pvCurrent', 1)" class="btn-step px-2.5 py-1 text-xs rounded-sm no-print">+1</button>
+                <button onclick="adjustResource('pvCurrent', 5)" class="btn-step px-2 py-1 text-xs rounded-sm no-print">+5</button>
               </div>
             </div>
 
@@ -352,8 +352,8 @@
                 <button onclick="adjustResource('pcCurrent', -3)" class="btn-accent-pc px-2 py-1 text-xs rounded-sm no-print">-3</button>
                 <button onclick="adjustResource('pcCurrent', -1)" class="btn-accent-pc px-2.5 py-1 text-xs rounded-sm no-print">-1</button>
                 <input type="number" id="pc-current-input" oninput="setResource('pcCurrent', this.value)" class="dossier-input w-16 py-1 text-center font-mono text-base font-black rounded-sm" />
-                <button onclick="adjustResource('pcCurrent', 1)" class="btn-tactical px-2.5 py-1 text-xs rounded-sm no-print">+1</button>
-                <button onclick="adjustResource('pcCurrent', 3)" class="btn-tactical px-2 py-1 text-xs rounded-sm no-print">+3</button>
+                <button onclick="adjustResource('pcCurrent', 1)" class="btn-step px-2.5 py-1 text-xs rounded-sm no-print">+1</button>
+                <button onclick="adjustResource('pcCurrent', 3)" class="btn-step px-2 py-1 text-xs rounded-sm no-print">+3</button>
               </div>
             </div>
 
@@ -390,7 +390,7 @@
                     ↻ Rodada
                   </button>
                 </div>
-                <button onclick="rollDodge()" class="btn-tactical-solid px-2 py-1 text-[10px] rounded-sm" title="Rolar Esquiva (CORPO + Reflexos)">
+                <button onclick="rollDodge()" class="btn-roll px-2 py-1 text-[10px] rounded-sm" title="Rolar Esquiva (CORPO + Reflexos)">
                   🎲 Esquiva
                 </button>
               </div>
@@ -459,8 +459,8 @@
             <div class="pt-2 border-t border-current no-print">
               <span class="block font-mono text-[10px] font-bold uppercase opacity-75 mb-1.5">Descansos &amp; Recuperação</span>
               <div class="grid grid-cols-2 gap-1.5">
-                <button onclick="openAlertRestModal()" class="btn-tactical py-1.5 px-2 text-[10px] rounded-sm">⛺ Descanso Alerta</button>
-                <button onclick="takeSafeRest()" class="btn-tactical-solid py-1.5 px-2 text-[10px] rounded-sm">🏠 Descanso Seguro</button>
+                <button onclick="openAlertRestModal()" class="btn-rest-alert py-1.5 px-2 text-[10px] rounded-sm">⛺ Descanso Alerta</button>
+                <button onclick="takeSafeRest()" class="btn-rest-safe py-1.5 px-2 text-[10px] rounded-sm">🏠 Descanso Seguro</button>
               </div>
             </div>
           </div>
@@ -617,7 +617,7 @@
               <div id="balance-ui" class="dossier-card p-3 rounded-sm"></div>
             </div>
             <div class="flex gap-2 mt-3">
-              <button onclick="rollBalanceTest()" class="btn-tactical-solid flex-1 py-2 text-xs rounded-sm">🎲 Rolar 2d10</button>
+              <button onclick="rollBalanceTest()" class="btn-roll flex-1 py-2 text-xs rounded-sm">🎲 Rolar 2d10</button>
               <button onclick="resetBalancePool()" class="btn-tactical px-3 py-2 text-xs rounded-sm">↻ Nova Travessia</button>
             </div>
           </div>
@@ -633,7 +633,7 @@
               <div id="stealth-ui" class="dossier-card p-3 rounded-sm"></div>
             </div>
             <div class="flex flex-wrap gap-1.5 mt-3">
-              <button onclick="startStealthScene()" class="btn-tactical-solid flex-1 py-2 text-xs rounded-sm">🎲 Iniciar Cena</button>
+              <button onclick="startStealthScene()" class="btn-roll flex-1 py-2 text-xs rounded-sm">🎲 Iniciar Cena</button>
               <button onclick="reinforceStealth()" class="btn-tactical px-3 py-2 text-xs rounded-sm">+ Reforçar</button>
               <button onclick="clearStealth()" class="btn-tactical px-3 py-2 text-xs rounded-sm">Limpar</button>
             </div>
