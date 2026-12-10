@@ -62,12 +62,14 @@ body {
 
 .dossier-box {
   background-color: var(--bg-panel);
-  border: 1.5px solid var(--border-main);
+  border: 1.5px solid var(--border-sub);
+  border-radius: 6px;
 }
 
 .dossier-card {
   background-color: var(--bg-elevated);
-  border: 1.5px solid var(--border-main);
+  border: 1px solid var(--border-sub);
+  border-radius: 6px;
 }
 
 .dossier-input {
@@ -87,14 +89,15 @@ body {
   cursor: default;
 }
 
-/* Tactical Buttons */
+/* Tactical Buttons — Clear Visual Hierarchy */
 .btn-tactical {
-  border: 1.5px solid var(--border-main);
+  border: 1px solid var(--border-sub);
   background-color: var(--bg-elevated);
   color: var(--text-main);
   font-family: 'JetBrains Mono', monospace;
   font-weight: 700;
   text-transform: uppercase;
+  border-radius: 4px;
   transition: all 0.12s ease;
 }
 
@@ -366,4 +369,142 @@ body.play-mode .edit-only {
 .temp-stress-tag {
   background-color: var(--accent-purple-soft);
   border: 1px solid var(--accent-purple);
+}
+
+
+/* Distinct Action Roles */
+.btn-roll {
+  border: 1.5px solid var(--accent-blue);
+  background-color: var(--accent-blue-soft);
+  color: var(--accent-blue);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+  border-radius: 4px;
+  transition: all 0.12s ease;
+}
+.btn-roll:hover:not(:disabled) {
+  background-color: var(--accent-blue);
+  color: #ffffff;
+}
+
+.btn-step {
+  border: 1px solid var(--border-sub);
+  background-color: var(--bg-panel);
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+  border-radius: 4px;
+  transition: all 0.1s ease;
+}
+.btn-step:hover:not(:disabled) {
+  border-color: var(--border-main);
+  background-color: var(--bg-elevated);
+}
+
+.btn-toggle-on {
+  border: 1.5px solid var(--accent-emerald);
+  background-color: var(--accent-emerald);
+  color: #ffffff;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+  border-radius: 4px;
+  transition: all 0.12s ease;
+}
+.btn-toggle-on:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.btn-ghost-danger {
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--accent-red);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+  border-radius: 4px;
+  transition: all 0.12s ease;
+}
+.btn-ghost-danger:hover:not(:disabled) {
+  background-color: var(--accent-red-soft);
+  border-color: var(--accent-red);
+}
+
+/* Main Page Tabs: Distinct Folder-Tab Look */
+.tab-btn {
+  border-bottom: 3px solid transparent;
+  border-radius: 6px 6px 2px 2px;
+  opacity: 0.78;
+}
+.tab-btn:hover:not(.active) {
+  opacity: 1;
+}
+.tab-btn.active {
+  background-color: var(--text-main);
+  color: var(--bg-sheet);
+  border-bottom: 3px solid var(--accent-red);
+  box-shadow: var(--shadow-sm);
+  opacity: 1;
+}
+
+/* Subtabs Segmented Bar */
+.subtab-bar {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-sub);
+  border-radius: 6px;
+  padding: 4px;
+}
+.subtab-btn {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  text-transform: uppercase;
+  border-radius: 4px;
+  color: var(--text-muted);
+  transition: all 0.12s ease;
+}
+.subtab-btn:hover:not(.active) {
+  color: var(--text-main);
+  background-color: var(--bg-elevated);
+}
+.subtab-btn.active {
+  background-color: var(--text-main);
+  color: var(--bg-sheet);
+}
+
+.btn-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-sub);
+}
+.btn-rest-safe {
+  border: 1.5px solid var(--accent-emerald);
+  background-color: var(--accent-emerald-soft);
+  color: var(--accent-emerald);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+  border-radius: 4px;
+  transition: all 0.12s ease;
+}
+.btn-rest-safe:hover {
+  background-color: var(--accent-emerald);
+  color: #ffffff;
+}
+.btn-rest-alert {
+  border: 1.5px solid var(--accent-amber);
+  background-color: var(--accent-amber-soft);
+  color: var(--accent-amber);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+  border-radius: 4px;
+  transition: all 0.12s ease;
+}
+.btn-rest-alert:hover {
+  background-color: var(--accent-amber);
+  color: #ffffff;
 }
