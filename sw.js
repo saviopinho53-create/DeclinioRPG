@@ -1,4 +1,4 @@
-const CACHE_NAME = 'declinio-rpg-alfa-v5';
+const CACHE_NAME = 'declinio-rpg-alfa-v6';
 const ASSETS = [
   './',
   './index.html',
