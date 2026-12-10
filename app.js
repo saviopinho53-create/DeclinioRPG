@@ -702,6 +702,22 @@ function init() {
       let changed = false;
 
       cloudDocs.forEach(docData => {
+        if (docData._deleted) {
+          if (!deletedSet.has(docData.id)) {
+            deletedSet.add(docData.id);
+            deletedIds.push(docData.id);
+            changed = true;
+          }
+          if (localMap.delete(docData.id)) {
+            changed = true;
+          }
+          if (activeCharId === docData.id) {
+            activeCharId = null;
+            state = null;
+            currentView = 'library';
+          }
+          return;
+        }
         if (deletedSet.has(docData.id)) return;
         const local = localMap.get(docData.id);
         if (!local || (docData.updatedTimestamp || 0) > (local.updatedTimestamp || 0)) {
