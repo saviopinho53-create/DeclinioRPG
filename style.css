@@ -325,3 +325,45 @@ body.play-mode .edit-only {
     margin-top: 24px;
   }
 }
+
+/* Creation Wizard Stepper */
+.wizard-step-pill {
+  border: 1.5px solid var(--border-main);
+  background-color: var(--bg-panel);
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 5px 8px;
+  transition: all 0.12s ease;
+}
+.wizard-step-pill.active {
+  background-color: var(--text-main);
+  color: var(--bg-sheet);
+}
+.wizard-step-pill.done {
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+}
+
+.wizard-choice-card {
+  border: 2px solid var(--border-main);
+  background-color: var(--bg-elevated);
+  transition: all 0.12s ease;
+  cursor: pointer;
+}
+.wizard-choice-card:hover {
+  box-shadow: var(--shadow-sm);
+}
+.wizard-choice-card.selected {
+  border-color: var(--accent-red);
+  background-color: var(--accent-red-soft);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Multi Temp Stress Tags */
+.temp-stress-tag {
+  background-color: var(--accent-purple-soft);
+  border: 1px solid var(--accent-purple);
+}
