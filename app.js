@@ -27,7 +27,9 @@ import {
   LOOT_TABLE,
   OPTIONAL_RULES_LIST,
   SERIOUS_INJURIES_TABLE,
-  INFECTION_STAGES
+  INFECTION_STAGES,
+  PARANORMAL_RITUALS,
+  PARANORMAL_POWERS
 } from './data.js';
 import { initFirebaseAuth } from './firebase.js';
 
@@ -114,6 +116,10 @@ function createBlankSurvivor(customName = '') {
     estilo: '',
     arquetipo: '',
     freeMode: false,
+    paranormalMode: false,
+    tocadoAttrChoice: 'alma',
+    knownRituals: [],
+    paranormalPowers: [],
     baseAttributes: { corpo: 'd8', intelecto: 'd6', alma: 'd8' },
     attrDeltas: { corpo: 0, intelecto: 0, alma: 0 },
     pvCurrent: 12,
@@ -160,6 +166,10 @@ function hydrateSurvivor(raw) {
   merged.stealthCoords = Array.isArray(raw.stealthCoords) ? raw.stealthCoords : [];
   merged.infectionStage = Number.isFinite(raw.infectionStage) ? raw.infectionStage : 0;
   merged.seriousInjuries = Array.isArray(raw.seriousInjuries) ? raw.seriousInjuries : [];
+  merged.paranormalMode = !!raw.paranormalMode;
+  merged.tocadoAttrChoice = raw.tocadoAttrChoice === 'corpo' ? 'corpo' : 'alma';
+  merged.knownRituals = Array.isArray(raw.knownRituals) ? raw.knownRituals : [];
+  merged.paranormalPowers = Array.isArray(raw.paranormalPowers) ? raw.paranormalPowers : [];
   if (Array.isArray(raw.tempStressEffects)) {
     merged.tempStressEffects = raw.tempStressEffects.map(e =>
       typeof e === 'string'
@@ -346,7 +356,8 @@ function getFinalAttributes(charObj = state) {
   const attrs = { ...charObj.baseAttributes };
   const tipoObj = TIPOS[charObj.tipo];
   if (!charObj.freeMode && tipoObj && tipoObj.attrBonus) {
-    attrs[tipoObj.attrBonus] = stepUp(attrs[tipoObj.attrBonus], 1);
+    const bonusAttr = (tipoObj.id === 'tocado' && charObj.tocadoAttrChoice) ? charObj.tocadoAttrChoice : tipoObj.attrBonus;
+    attrs[bonusAttr] = stepUp(attrs[bonusAttr], 1);
   }
   ['corpo', 'intelecto', 'alma'].forEach(k => {
     if (charObj.attrDeltas && charObj.attrDeltas[k]) {
@@ -380,6 +391,10 @@ function getSkillDie(skillId, charObj = state) {
   const arch = ARQUETIPOS[charObj.arquetipo];
   if (arch && arch.skills[skillId]) {
     baseStep = DICE_STEPS.indexOf(arch.skills[skillId]);
+  }
+  const tipoObj = TIPOS[charObj.tipo];
+  if (tipoObj && tipoObj.fixedSkills && tipoObj.fixedSkills[skillId]) {
+    baseStep = Math.max(baseStep, DICE_STEPS.indexOf(tipoObj.fixedSkills[skillId]));
   }
 
   if (charObj.tipoSkillChoices.d6.includes(skillId)) baseStep = Math.max(baseStep, 1);
@@ -475,6 +490,9 @@ function getDerivedStats(charObj = state) {
 
   const inv = charObj.inventory || [];
   const hasColdGear = inv.some(i => i.catalogId === 'roupa_frio' && i.equipped);
+  if (charObj.paranormalMode && (charObj.paranormalPowers || []).includes('pele_cinzenta')) {
+    ppPerm += 1;
+  }
 
   inv.forEach(item => {
     if (item.equipped) {
@@ -526,6 +544,9 @@ function getDerivedStats(charObj = state) {
 
   // Limite máximo de Vontade (conta múltiplas sequelas #3)
   const maxWill = Math.max(0, 3 - countTraumaPrefix('3.', charObj));
+  const powerPenalty = charObj.paranormalMode ? (charObj.paranormalPowers || []).length : 0;
+  const maxStress = Math.max(3, 6 - powerPenalty);
+  const maxPermStress = (charObj.tipo === 'tocado' && charObj.level >= 10) ? 5 : 4;
 
   return {
     attrs,
@@ -538,6 +559,8 @@ function getDerivedStats(charObj = state) {
     speed,
     slotsInfo,
     maxWill,
+    maxStress,
+    maxPermStress,
     hasColdGear
   };
 }
@@ -687,25 +710,50 @@ async function triggerPWAInstall() {
   if (btn) btn.classList.add('hidden');
 }
 
+function populateTiposSelect() {
+  const select = document.getElementById('select-tipo');
+  if (!select) return;
+  const isPara = !!(state && state.paranormalMode);
+  const cur = state ? state.tipo : select.value;
+  select.innerHTML = '<option value="">-- Selecione --</option>';
+  Object.values(TIPOS)
+    .filter(t => isPara || !t.paranormal)
+    .forEach(t => {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      const bonusTxt = t.id === 'tocado' ? '+CORPO/ALMA' : `+${t.attrBonus.toUpperCase()}`;
+      opt.textContent = `${t.paranormal ? '🕯 ' : ''}${t.name} (${bonusTxt})`;
+      select.appendChild(opt);
+    });
+  if (cur && TIPOS[cur]) select.value = cur;
+}
+
 function populateArquetiposSelect() {
   const select = document.getElementById('select-arquetipo');
   if (!select) return;
+  const isPara = !!(state && state.paranormalMode);
+  const cur = state ? state.arquetipo : select.value;
   select.innerHTML = '<option value="">-- Selecione --</option>';
-  Object.values(ARQUETIPOS)
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .forEach(a => {
-      const opt = document.createElement('option');
-      opt.value = a.id;
-      opt.textContent = a.name;
-      select.appendChild(opt);
-    });
+  const list = Object.values(ARQUETIPOS)
+    .filter(a => isPara || !a.paranormal)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  list.forEach(a => {
+    const opt = document.createElement('option');
+    opt.value = a.id;
+    opt.textContent = (a.paranormal ? '🕯 ' : '') + a.name;
+    select.appendChild(opt);
+  });
+  if (cur && ARQUETIPOS[cur]) select.value = cur;
+  const countEl = document.getElementById('arquetipo-count-label');
+  if (countEl) countEl.textContent = list.length;
 }
 
 function populateRollerSkillsSelect() {
   const select = document.getElementById('roller-skill');
   if (!select) return;
   select.innerHTML = '<option value="">-- Sem Perícia (só Atributo) --</option>';
-  SKILLS_DATA.forEach(s => {
+  const isPara = !!(state && state.paranormalMode);
+  SKILLS_DATA.filter(s => isPara || !s.paranormal).forEach(s => {
     const opt = document.createElement('option');
     opt.value = s.id;
     opt.textContent = `${s.name} (${s.cat})`;
@@ -809,7 +857,7 @@ function renderLibrary() {
           <div class="flex items-start justify-between gap-2 mb-1.5">
             <div class="min-w-0">
               <h3 class="font-mono text-base font-black uppercase truncate">${escapeHTML(c.name || 'SOBREVIVENTE SEM NOME')}</h3>
-              <p class="font-mono text-[11px] font-bold opacity-80">${tipoName} • ${estiloName} • ${archName}</p>
+              <p class="font-mono text-[11px] font-bold opacity-80">${tipoName} • ${estiloName} • ${archName}${c.paranormalMode ? ' <span class="px-1 py-0.5 text-[9px] bg-purple-700 text-white rounded-sm">🕯 Paranormal</span>' : ''}</p>
             </div>
             <span class="font-mono text-xs font-black px-2 py-0.5 bg-black text-white dark:bg-white dark:text-black shrink-0">NV. ${c.level}</span>
           </div>
@@ -1022,6 +1070,23 @@ function renderSheet() {
   document.getElementById('input-name').value = state.name || '';
   document.getElementById('input-concept').value = state.concept || '';
   document.getElementById('p2-char-name').textContent = (state.name || 'SEM NOME').toUpperCase();
+  populateTiposSelect();
+  populateArquetiposSelect();
+  populateRollerSkillsSelect();
+  const paraBtn = document.getElementById('paranormal-mode-btn');
+  if (paraBtn) {
+    const on = !!state.paranormalMode;
+    paraBtn.textContent = on ? '🕯 Paranormal: On' : '🕯 Paranormal: Off';
+    paraBtn.className = on
+      ? 'px-2.5 py-1.5 text-xs rounded-sm font-mono font-bold border border-purple-700 bg-purple-700 text-white'
+      : 'btn-tactical px-2.5 py-1.5 text-xs rounded-sm';
+  }
+  const tocadoWrap = document.getElementById('tocado-attr-wrap');
+  if (tocadoWrap) {
+    tocadoWrap.classList.toggle('hidden', state.tipo !== 'tocado');
+    const selT = document.getElementById('select-tocado-attr');
+    if (selT) selT.value = state.tocadoAttrChoice || 'alma';
+  }
   document.getElementById('select-tipo').value = state.tipo || '';
   document.getElementById('select-estilo').value = state.estilo || '';
   document.getElementById('select-arquetipo').value = state.arquetipo || '';
@@ -1032,7 +1097,7 @@ function renderSheet() {
   const archObj = ARQUETIPOS[state.arquetipo];
 
   document.getElementById('tipo-summary').textContent = tipoObj
-    ? `+1 passo em ${tipoObj.attrBonus.toUpperCase()} | Perícias: ${formatSkillGrantText(tipoObj.skillGrants)}`
+    ? `+1 passo em ${(tipoObj.id === 'tocado' ? (state.tocadoAttrChoice || 'alma') : tipoObj.attrBonus).toUpperCase()} | Perícias: ${tipoObj.fixedSkills?.ocultismo ? 'Ocultismo (d6), ' : ''}${formatSkillGrantText(tipoObj.skillGrants)}`
     : 'Escolha o Tipo para definir PV, PC e perícias iniciais.';
   document.getElementById('estilo-summary').textContent = estiloObj
     ? estiloObj.initiative
@@ -1141,7 +1206,8 @@ function renderSheet() {
   }
 
   renderAttributes(stats.attrs);
-  renderStressAndWill(stats.maxWill);
+  renderStressAndWill(stats.maxWill, stats.maxStress);
+  renderParanormalPanel(stats);
   renderConditions();
   renderSkills();
   renderAbilitiesPage();
@@ -1215,14 +1281,18 @@ function renderAttributes(finalAttrs) {
   }
 }
 
-function renderStressAndWill(maxWill) {
+function renderStressAndWill(maxWill, maxStress = 6) {
   document.getElementById('will-max-label').textContent = maxWill;
-  document.getElementById('stress-count-text').textContent = `${state.stress} / 6`;
+  document.getElementById('stress-count-text').textContent = `${state.stress} / ${maxStress}`;
   document.getElementById('will-count-text').textContent = `${Math.min(state.willpower, maxWill)} / ${maxWill}`;
 
-  document.getElementById('stress-pips').innerHTML = [1, 2, 3, 4, 5, 6].map(i => `
-    <button onclick="toggleStressPip(${i})" class="pip-box pip-stress rounded-sm ${state.stress >= i ? 'active' : ''}" title="Marcador de Estresse ${i}">${state.stress >= i ? '✕' : i}</button>
-  `).join('');
+  document.getElementById('stress-pips').innerHTML = [1, 2, 3, 4, 5, 6].map(i => {
+    const blocked = i > maxStress;
+    if (blocked) {
+      return `<button disabled class="pip-box rounded-sm opacity-25 cursor-not-allowed line-through" title="Espaço bloqueado por Poder Paranormal">✕</button>`;
+    }
+    return `<button onclick="toggleStressPip(${i})" class="pip-box pip-stress rounded-sm ${state.stress >= i ? 'active' : ''}" title="Marcador de Estresse ${i}">${state.stress >= i ? '✕' : i}</button>`;
+  }).join('');
 
   const willHTML = [];
   for (let i = 1; i <= maxWill; i++) {
@@ -1287,6 +1357,8 @@ function renderSkills() {
   }
 
   const skillQuery = (document.getElementById('skill-search-input')?.value || '').trim().toLowerCase();
+  const skCountEl = document.getElementById('skills-count-label');
+  if (skCountEl) skCountEl.textContent = state.paranormalMode ? '27' : '26';
   const trainedBtn = document.getElementById('btn-trained-only');
   if (trainedBtn) {
     trainedBtn.className = skillTrainedOnly
@@ -1296,6 +1368,7 @@ function renderSkills() {
 
   grid.innerHTML = categories.map(cat => {
     const catSkills = SKILLS_DATA.filter(s => {
+      if (s.paranormal && !state.paranormalMode) return false;
       if (s.cat !== cat) return false;
       if (skillTrainedOnly && getSkillDie(s.id) === 'd4') return false;
       if (skillQuery && !s.name.toLowerCase().includes(skillQuery)) return false;
@@ -1674,7 +1747,8 @@ function renderPermanentStress() {
     `;
   }).join('');
 
-  document.getElementById('unplayable-warning').classList.toggle('hidden', filled < 4);
+  const maxPerm = getDerivedStats().maxPermStress || 4;
+  document.getElementById('unplayable-warning').classList.toggle('hidden', filled < maxPerm);
 }
 
 // =============================================================================
@@ -3194,29 +3268,32 @@ function spendPC(amount, label) {
 }
 
 function addStress(amount, label) {
-  state.stress = Math.min(6, state.stress + amount);
+  const stats = getDerivedStats();
+  const maxS = stats.maxStress || 6;
+  state.stress = Math.min(maxS, state.stress + amount);
   if (hasArchAbility('alimentado_caos')) {
-    const stats = getDerivedStats();
     state.pcCurrent = Math.min(stats.pcMax, state.pcCurrent + amount * 2);
     showToast(`${label}: +${amount} Estresse (+${amount * 2} PC por Alimentado Pelo Caos!).`);
   } else {
     showToast(`${label}: +${amount} Marcador(es) de Estresse.`);
   }
-  if (state.stress >= 6) {
-    showToast('⚠ 6º Marcador de Estresse atingido! Acione o Colapso Mental.');
+  if (state.stress >= maxS) {
+    showToast(`⚠ Limite de Estresse (${maxS}/${maxS}) atingido! Acione o Colapso Mental.`);
   }
   saveAndRender();
 }
 
 function toggleStressPip(index) {
+  const stats = getDerivedStats();
+  const maxS = stats.maxStress || 6;
+  if (index > maxS) return;
   const prev = state.stress;
   state.stress = state.stress === index ? index - 1 : index;
   if (state.stress > prev && hasArchAbility('alimentado_caos')) {
-    const stats = getDerivedStats();
     state.pcCurrent = Math.min(stats.pcMax, state.pcCurrent + (state.stress - prev) * 2);
   }
-  if (state.stress >= 6) {
-    showToast('⚠ Barra de Estresse cheia (6/6)! Clique em "Colapso" para zerar e rolar Sequela.');
+  if (state.stress >= maxS) {
+    showToast(`⚠ Barra de Estresse cheia (${maxS}/${maxS})! Clique em "Colapso" para zerar e rolar Sequela.`);
   }
   saveAndRender();
 }
@@ -6020,10 +6097,203 @@ function renderCampaignGMHTML() {
 // =============================================================================
 // 14. EXPOSE HANDLERS TO WINDOW (COMPATIBLE WITH ES MODULES + INLINE HTML)
 // =============================================================================
+// =============================================================================
+// MÓDULO PARANORMAL (SUPLEMENTO BETA 1.1)
+// =============================================================================
+function toggleParanormalMode() {
+  if (!state) return;
+  state.paranormalMode = !state.paranormalMode;
+  showToast(state.paranormalMode
+    ? '🕯 Modo Paranormal ATIVADO nesta ficha (Ocultismo, Rituais e Tipos/Arquétipos liberados).'
+    : 'Modo Paranormal desativado nesta ficha.');
+  saveAndRender();
+}
+
+function setTocadoAttr(attr) {
+  if (!state) return;
+  state.tocadoAttrChoice = attr === 'corpo' ? 'corpo' : 'alma';
+  saveAndRender();
+}
+
+function getRitualEffectivePcCost(ritual) {
+  let cost = ritual.pcCost || 0;
+  if (hasArchAbility('economia_eterea')) cost = Math.max(1, cost - 1);
+  if (state.tipo === 'sensitivo' && state.level >= 10 && ritual.degree === 1) cost = 1;
+  return cost;
+}
+
+function learnRitual(ritualId) {
+  if (!state || !ritualId) return;
+  const list = state.knownRituals || [];
+  if (list.includes(ritualId)) {
+    showToast('Este ritual já está na sua memória.');
+    return;
+  }
+  const ritual = PARANORMAL_RITUALS.find(r => r.id === ritualId);
+  if (!ritual) return;
+  state.knownRituals = [...list, ritualId];
+  showToast(`🕯 Ritual aprendido: ${ritual.name}`);
+  saveAndRender();
+}
+
+function forgetRitual(ritualId) {
+  if (!state) return;
+  state.knownRituals = (state.knownRituals || []).filter(id => id !== ritualId);
+  saveAndRender();
+}
+
+function castRitual(ritualId) {
+  if (!state) return;
+  const ritual = PARANORMAL_RITUALS.find(r => r.id === ritualId);
+  if (!ritual) return;
+
+  const pcCost = getRitualEffectivePcCost(ritual);
+  const stressCost = ritual.stressCost || 0;
+
+  if (state.pcCurrent < pcCost) {
+    showToast(`PC insuficiente! Este ritual custa ${pcCost} PC.`);
+    return;
+  }
+
+  state.pcCurrent = Math.max(0, state.pcCurrent - pcCost);
+  if (stressCost > 0) {
+    addStress(stressCost, ritual.name);
+  }
+
+  const stats = getDerivedStats();
+  const almaDie = stats.attrs.alma || 'd6';
+  const ocultDie = getSkillDie('ocultismo');
+  const r1 = rollDie(dieMax(almaDie));
+  const r2 = rollDie(dieMax(ocultDie));
+  const total = r1 + r2;
+  const passed = total >= ritual.dt;
+  const rolledOne = (r1 === 1 || r2 === 1);
+
+  if (!passed) {
+    addStress(1, `Falha em ${ritual.name}`);
+  }
+  if (rolledOne) {
+    if (!state.fearDie) {
+      state.fearDie = 'd6';
+      showToast(`👁 Eco do Medo! Saiu 1 na conjuração de ${ritual.name} — Dado de Medo (d6) ativado!`);
+    } else {
+      addStress(1, `Eco do Medo (${ritual.name})`);
+    }
+  }
+
+  showToast(
+    `🕯 ${ritual.name} (ALMA ${almaDie} [${r1}] + Ocultismo ${ocultDie} [${r2}] = ${total} vs DT ${ritual.dt}) → ${passed ? 'SUCESSO!' : 'FALHOU (+1 Estresse)!'}`,
+    5500
+  );
+  saveAndRender();
+}
+
+function toggleParanormalPower(powerId) {
+  if (!state) return;
+  const list = state.paranormalPowers || [];
+  if (list.includes(powerId)) {
+    state.paranormalPowers = list.filter(id => id !== powerId);
+  } else {
+    state.paranormalPowers = [...list, powerId];
+  }
+  const stats = getDerivedStats();
+  if (state.stress > stats.maxStress) {
+    state.stress = stats.maxStress;
+  }
+  saveAndRender();
+}
+
+function renderParanormalPanel(stats) {
+  const panel = document.getElementById('paranormal-panel');
+  if (!panel) return;
+  if (!state || !state.paranormalMode) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+    return;
+  }
+  panel.classList.remove('hidden');
+
+  const almaMax = dieMax(stats.attrs.alma || 'd6');
+  const ritualLimit = Math.floor(almaMax / 2);
+  const knownIds = state.knownRituals || [];
+  const activePowers = state.paranormalPowers || [];
+  const availableRituals = PARANORMAL_RITUALS.filter(r => !knownIds.includes(r.id));
+
+  panel.innerHTML = `
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-purple-700/60 pb-2 mb-3 gap-2">
+      <div>
+        <h3 class="font-mono text-sm font-black uppercase tracking-wider text-purple-700 dark:text-purple-400">🕯 MÓDULO PARANORMAL — RITUAIS &amp; CORRUPÇÃO</h3>
+        <span class="font-mono text-[10px] opacity-75">Acesso universal (ALMA + Ocultismo) • Limite Mental: <b>${knownIds.length} / ${ritualLimit}</b> rituais • Estresse Máx: <b>${stats.maxStress}/6</b></span>
+      </div>
+      <div class="flex items-center gap-1.5 no-print">
+        <select id="learn-ritual-select" class="dossier-input px-2 py-1 text-[11px] font-bold rounded-sm">
+          <option value="">+ Aprender Ritual...</option>
+          ${availableRituals.map(r => `<option value="${r.id}">Grau ${r.degree} — ${r.name} (DT ${r.dt} | ${r.pcCost} PC)</option>`).join('')}
+        </select>
+        <button onclick="learnRitual(document.getElementById('learn-ritual-select').value)" class="btn-accent-fear px-2.5 py-1 text-[11px] rounded-sm">Aprender</button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-7 space-y-2">
+        <span class="block font-mono text-[10px] font-black uppercase opacity-75">Rituais na Memória (${knownIds.length}/${ritualLimit})</span>
+        ${knownIds.length === 0
+          ? `<div class="dossier-card p-3 rounded-sm text-xs opacity-75">Nenhum ritual aprendido ainda. Use o seletor acima para adicionar rituais encontrados em expedições.</div>`
+          : knownIds.map(id => {
+              const r = PARANORMAL_RITUALS.find(x => x.id === id);
+              if (!r) return '';
+              const pc = getRitualEffectivePcCost(r);
+              return `
+                <div class="dossier-card p-2.5 rounded-sm flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="font-mono text-[9px] font-black px-1.5 py-0.5 bg-purple-700 text-white rounded-sm uppercase">Grau ${r.degree}</span>
+                      <span class="font-mono text-xs font-black">${escapeHTML(r.name)}</span>
+                      <span class="font-mono text-[10px] opacity-75">DT ${r.dt} • ${pc} PC${r.stressCost ? ` + ${r.stressCost} Estresse` : ''}</span>
+                    </div>
+                    <p class="text-[11px] opacity-85 mt-1 leading-snug">${escapeHTML(r.desc)}</p>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0 no-print">
+                    <button onclick="castRitual('${r.id}')" class="btn-accent-fear px-2 py-1 text-[10px] rounded-sm" title="Gasta PC e rola ALMA + Ocultismo contra DT ${r.dt}">🕯 Conjurar</button>
+                    <button onclick="forgetRitual('${r.id}')" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm text-red-600 dark:text-red-400" title="Remover ritual">✕</button>
+                  </div>
+                </div>
+              `;
+            }).join('')
+        }
+      </div>
+
+      <div class="lg:col-span-5 space-y-2">
+        <span class="block font-mono text-[10px] font-black uppercase opacity-75">Poderes Paranormais (cada poder reduz -1 Estresse Máx.)</span>
+        <div class="space-y-1.5">
+          ${PARANORMAL_POWERS.map(p => {
+            const active = activePowers.includes(p.id);
+            return `
+              <button onclick="toggleParanormalPower('${p.id}')" class="w-full text-left dossier-card p-2 rounded-sm border transition ${active ? 'border-purple-700 bg-purple-900/15 dark:bg-purple-950/40' : 'opacity-75 hover:opacity-100'}">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[11px] font-black">${active ? '✓ ' : '+ '}${escapeHTML(p.name)}</span>
+                  <span class="font-mono text-[9px] uppercase ${active ? 'text-purple-700 dark:text-purple-400 font-bold' : 'opacity-60'}">${active ? 'Ativo (-1 Estresse Máx)' : 'Disponível'}</span>
+                </div>
+                <p class="text-[10px] opacity-80 mt-0.5 leading-snug">${escapeHTML(p.desc)}</p>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 Object.assign(window, {
   triggerPWAInstall,
   toggleTheme,
   togglePlayMode,
+  toggleParanormalMode,
+  setTocadoAttr,
+  learnRitual,
+  forgetRitual,
+  castRitual,
+  toggleParanormalPower,
   openRulesModal,
   closeRulesModal,
   loginWithGoogle,
