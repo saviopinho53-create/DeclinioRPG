@@ -98,7 +98,7 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
     try {
       setStatus("↻ Removendo da nuvem...");
       const ref = doc(db, "users", uid, "survivors", survivorId);
-      await deleteDoc(ref);
+      await setDoc(ref, { id: survivorId, _deleted: true, deletedAt: Date.now() });
       setStatus("☁ Sincronizado com a nuvem");
     } catch (err) {
       console.error("Firestore delete error:", err);
@@ -115,16 +115,33 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
       const deletedSet = new Set(deletedIds || []);
 
       const cloudMap = new Map();
+      const tombstonesToWrite = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data();
         if (data && data.id) {
-          if (deletedSet.has(data.id)) {
-            deleteDoc(doc(db, "users", uid, "survivors", data.id)).catch(() => {});
+          if (data._deleted) {
+            deletedSet.add(data.id);
+          } else if (deletedSet.has(data.id)) {
+            tombstonesToWrite.push(data.id);
           } else {
             cloudMap.set(data.id, data);
           }
         }
       });
+
+      // Ensure local deletions also become tombstones in Firestore
+      (deletedIds || []).forEach((id) => {
+        if (id && !tombstonesToWrite.includes(id)) {
+          // Only write if doc existed without _deleted or wasn't marked yet
+          if (cloudMap.has(id)) {
+            cloudMap.delete(id);
+            tombstonesToWrite.push(id);
+          }
+        }
+      });
+      for (const delId of tombstonesToWrite) {
+        await setDoc(doc(db, "users", uid, "survivors", delId), { id: delId, _deleted: true, deletedAt: Date.now() }).catch(() => {});
+      }
 
       const localToUpload = [];
       (localLibrary || []).forEach((localChar) => {
@@ -142,6 +159,11 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
           }
         }
       });
+
+      if (Array.isArray(deletedIds)) {
+        deletedIds.length = 0;
+        deletedSet.forEach((id) => deletedIds.push(id));
+      }
 
       for (const item of localToUpload) {
         await setDoc(doc(db, "users", uid, "survivors", item.id), JSON.parse(JSON.stringify(item)));
