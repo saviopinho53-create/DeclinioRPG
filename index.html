@@ -90,8 +90,11 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openCreationWizard(true)" class="btn-danger px-3.5 py-2 text-xs rounded-sm">
+            🧭 Guia de Criação
+          </button>
           <button onclick="createNewCharacterInLibrary()" class="btn-tactical-solid px-3.5 py-2 text-xs rounded-sm">
-            + Novo Sobrevivente
+            + Ficha em Branco
           </button>
           <button onclick="createRicardoInLibrary()" class="btn-tactical px-3 py-2 text-xs rounded-sm" title="Adicionar o policial exemplo do livro">
             + Exemplo (Ricardo)
@@ -119,7 +122,8 @@
         <p class="font-mono text-sm font-bold uppercase mb-2">Nenhum sobrevivente registrado</p>
         <p class="text-xs opacity-75 mb-4">Crie uma ficha do zero ou adicione o exemplo oficial do livro para começar.</p>
         <div class="flex justify-center gap-2 flex-wrap">
-          <button onclick="createNewCharacterInLibrary()" class="btn-tactical-solid px-4 py-2 text-xs rounded-sm">+ Criar Primeiro Sobrevivente</button>
+          <button onclick="openCreationWizard(true)" class="btn-danger px-4 py-2 text-xs rounded-sm">🧭 Abrir Guia de Criação</button>
+          <button onclick="createNewCharacterInLibrary()" class="btn-tactical-solid px-4 py-2 text-xs rounded-sm">+ Ficha em Branco</button>
           <button onclick="createRicardoInLibrary()" class="btn-tactical px-4 py-2 text-xs rounded-sm">+ Adicionar Ricardo Gomes</button>
         </div>
       </div>
@@ -139,6 +143,9 @@
           </button>
           <button onclick="togglePlayMode()" id="play-mode-btn" class="btn-tactical px-3 py-1.5 text-xs rounded-sm" title="Alternar entre Modo Edição e Modo Jogo (trava campos estruturais)">
             ✏ Modo Edição
+          </button>
+          <button onclick="openCreationWizard(false)" class="btn-tactical px-2.5 py-1.5 text-xs rounded-sm edit-only" title="Abrir Guia Passo a Passo para esta ficha">
+            🧭 Guia
           </button>
           <span id="sheet-cloud-indicator" class="font-mono text-[10px] font-bold px-2 py-1 border border-current rounded-sm hidden sm:inline-block opacity-80">
             Local
@@ -314,7 +321,10 @@
             <div class="dossier-card p-2.5 rounded-sm">
               <div class="flex items-center justify-between mb-1">
                 <span class="font-mono text-[11px] font-black uppercase text-red-700 dark:text-red-400">♥ Pontos de Vida (PV)</span>
-                <span class="font-mono text-xs font-bold">MÁX: <span id="pv-max-display" class="text-sm font-black">10</span></span>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="openDamageModal()" class="btn-danger px-1.5 py-0.5 text-[9px] rounded-sm no-print" title="Aplicar dano descontando PP Permanente e PP Temporário automaticamente">💥 Dano</button>
+                  <span class="font-mono text-xs font-bold">MÁX: <span id="pv-max-display" class="text-sm font-black">10</span></span>
+                </div>
               </div>
               <div class="vital-bar-track mb-2"><div id="pv-bar" class="vital-bar-fill vital-bar-pv" style="width:100%"></div></div>
               <div class="flex items-center justify-between gap-1">
@@ -371,6 +381,9 @@
                   <button id="btn-reaction" onclick="toggleReaction()" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Marcar Reação usada na rodada">
                     ⚡ Reação: OK
                   </button>
+                  <button onclick="startNewCombatRound()" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Inicia nova rodada e recupera sua Reação">
+                    ↻ Rodada
+                  </button>
                 </div>
                 <button onclick="rollDodge()" class="btn-tactical-solid px-2 py-1 text-[10px] rounded-sm" title="Rolar Esquiva (CORPO + Reflexos)">
                   🎲 Esquiva
@@ -422,10 +435,18 @@
                   </div>
                 </div>
                 <div class="flex items-center justify-between gap-1 pt-1.5 border-t border-current/20">
-                  <span class="font-mono text-[10px] font-bold uppercase opacity-75">Estresse Temp.:</span>
-                  <button onclick="rollTempStress()" class="btn-accent-fear px-2 py-0.5 text-[10px] rounded-sm no-print">🎲 Rolar 1d10</button>
+                  <span class="font-mono text-[10px] font-bold uppercase opacity-75">Estresse Temp. (<span id="temp-stress-count">0</span>):</span>
+                  <div class="flex items-center gap-1 no-print">
+                    <button onclick="rollTempStress()" class="btn-accent-fear px-1.5 py-0.5 text-[10px] rounded-sm" title="Rolar 1d10 e adicionar à lista">🎲 1d10</button>
+                    <button onclick="toggleTempStressPicker()" class="btn-tactical px-1.5 py-0.5 text-[10px] rounded-sm" title="Adicionar efeito temporário manualmente">+ Add</button>
+                  </div>
                 </div>
-                <div id="active-temp-stress" class="mt-1 text-[10px] leading-snug opacity-85">Nenhum efeito temporário ativo.</div>
+                <div id="temp-stress-manual-picker" class="hidden mt-1.5 no-print">
+                  <select id="temp-stress-manual-select" onchange="addManualTempStress(this.value)" class="dossier-input w-full px-1.5 py-1 text-[10px] font-mono rounded-sm">
+                    <option value="">-- Escolher efeito temporário (1–9) --</option>
+                  </select>
+                </div>
+                <div id="active-temp-stress" class="mt-1.5 space-y-1 text-[10px] leading-snug">Nenhum efeito temporário ativo.</div>
               </div>
             </div>
 
@@ -452,12 +473,16 @@
 
         <!-- SKILLS SECTION (26 PERÍCIAS) -->
         <div>
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-current pb-1.5 mb-3 gap-2">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-current pb-1.5 mb-2.5 gap-2">
             <div>
-              <h3 class="font-mono text-sm font-black uppercase tracking-wider">PERÍCIAS (26) <span class="font-normal text-xs opacity-75">— Clique no dado ou nome para rolar</span></h3>
+              <h3 class="font-mono text-sm font-black uppercase tracking-wider">PERÍCIAS (26) <span class="font-normal text-xs opacity-75">— Clique para rolar</span></h3>
             </div>
-            <div id="skill-budget-tracker" class="font-mono text-[11px] dossier-box px-2.5 py-1 rounded-sm edit-only"></div>
+            <div class="flex flex-wrap items-center gap-1.5 no-print">
+              <input type="text" id="skill-search-input" oninput="renderSkills()" placeholder="Buscar perícia..." class="dossier-input px-2 py-1 text-[11px] rounded-sm w-36 sm:w-44" />
+              <button id="btn-trained-only" onclick="toggleTrainedOnlySkills()" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Mostrar apenas perícias treinadas (d6 ou maior)">★ Só Treinadas</button>
+            </div>
           </div>
+          <div id="skill-budget-tracker" class="font-mono text-[11px] dossier-box px-2.5 py-1.5 rounded-sm mb-2.5 edit-only"></div>
           <div id="skills-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
         </div>
       </section>
@@ -836,9 +861,10 @@
           <span id="alert-rest-vitals-desc" class="text-xs opacity-75">Recupera +4 PV e +4 PC.</span>
         </button>
         <button onclick="executeAlertRest('stress')" class="w-full dossier-card p-3 rounded-sm text-left hover:opacity-80 transition">
-          <span class="block font-mono text-xs font-black uppercase">Opção 2: Aliviar Pressão Mental</span>
-          <span class="text-xs opacity-75">Remove 1 Marcador de Estresse OU encerra o Efeito de Estresse Temporário ativo.</span>
+          <span class="block font-mono text-xs font-black uppercase">Opção 2A: Remover 1 Marcador de Estresse</span>
+          <span class="text-xs opacity-75">Remove 1 Marcador de Estresse acumulado na barra.</span>
         </button>
+        <div id="alert-rest-temp-list" class="space-y-1.5"></div>
       </div>
     </div>
   </div>
@@ -913,6 +939,64 @@
         <div class="flex justify-end gap-2 pt-2">
           <button onclick="closeConfirmDelete()" class="btn-tactical px-3 py-1.5 text-xs rounded-sm">Cancelar</button>
           <button onclick="confirmDeleteCharacter()" class="btn-danger px-4 py-1.5 text-xs rounded-sm">Excluir</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+    <!-- ===================================================================== -->
+  <!-- MODAL: GUIA PASSO A PASSO DE CRIAÇÃO DE SOBREVIVENTE (5 FASES)        -->
+  <!-- ===================================================================== -->
+  <div id="wizard-modal" class="fixed inset-0 bg-black/80 z-50 hidden items-center justify-center p-2 sm:p-4 no-print">
+    <div class="sheet-container w-full max-w-4xl max-h-[92vh] flex flex-col rounded-sm overflow-hidden">
+      <div class="p-3 sm:p-4 border-b-2 border-current flex items-center justify-between gap-2 bg-black text-white dark:bg-zinc-900">
+        <div>
+          <h3 class="font-mono text-base sm:text-lg font-black uppercase">🧭 GUIA DE CRIAÇÃO DE SOBREVIVENTE — ALFA 0.1</h3>
+          <p class="text-[11px] opacity-80">Siga as 5 fases oficiais do livro para montar seu personagem sem esquecer nenhum bônus.</p>
+        </div>
+        <button onclick="closeCreationWizard()" class="btn-tactical px-3 py-1 text-xs rounded-sm">✕ Fechar</button>
+      </div>
+
+      <!-- Stepper Bar -->
+      <div id="wizard-stepper" class="p-2.5 border-b border-current flex flex-wrap gap-1.5 bg-black/5 dark:bg-white/5"></div>
+
+      <!-- Step Content -->
+      <div id="wizard-body" class="p-4 overflow-y-auto flex-1 space-y-4"></div>
+
+      <!-- Footer Navigation -->
+      <div class="p-3 border-t-2 border-current flex items-center justify-between gap-2">
+        <button id="wizard-prev-btn" onclick="wizardPrevStep()" class="btn-tactical px-4 py-2 text-xs rounded-sm">&larr; Voltar</button>
+        <div id="wizard-live-preview" class="font-mono text-[11px] font-bold opacity-80 hidden sm:block"></div>
+        <div class="flex gap-2">
+          <button id="wizard-next-btn" onclick="wizardNextStep()" class="btn-tactical-solid px-4 py-2 text-xs rounded-sm">Próximo &rarr;</button>
+          <button id="wizard-finish-btn" onclick="finishCreationWizard()" class="hidden btn-danger px-4 py-2 text-xs rounded-sm">✓ Finalizar &amp; Abrir Ficha</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: RECEBER DANO (CÁLCULO AUTOMÁTICO DE PP E DANO EXCEDENTE)       -->
+  <!-- ===================================================================== -->
+  <div id="damage-modal" class="fixed inset-0 bg-black/75 z-50 hidden items-center justify-center p-2 sm:p-4 no-print">
+    <div class="sheet-container w-full max-w-md rounded-sm overflow-hidden">
+      <div class="p-3.5 border-b-2 border-current flex items-center justify-between bg-red-800 text-white">
+        <h3 class="font-mono text-sm font-black uppercase">💥 RECEBER DANO (APLICAR PP)</h3>
+        <button onclick="closeDamageModal()" class="btn-tactical px-2.5 py-1 text-xs rounded-sm">✕</button>
+      </div>
+      <div class="p-4 space-y-3">
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase mb-1">Dano Bruto Recebido</label>
+          <input type="number" id="damage-raw-input" min="1" value="4" oninput="updateDamagePreview()" class="dossier-input w-full px-3 py-2 font-mono text-lg font-black text-center rounded-sm" />
+        </div>
+        <label class="flex items-center gap-2 text-xs cursor-pointer">
+          <input type="checkbox" id="damage-ignore-pp" onchange="updateDamagePreview()" class="accent-red-700" />
+          <span>Ignorar Pontos de Proteção (ex.: queda, veneno, Sacrifício Necessário)</span>
+        </label>
+        <div id="damage-preview-box" class="dossier-box p-3 rounded-sm font-mono text-xs space-y-1"></div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button onclick="closeDamageModal()" class="btn-tactical px-3 py-1.5 text-xs rounded-sm">Cancelar</button>
+          <button onclick="applyIncomingDamage()" class="btn-danger px-4 py-1.5 text-xs rounded-sm">Aplicar Dano</button>
         </div>
       </div>
     </div>
