@@ -1,5 +1,5 @@
 // =============================================================================
-// DECLÍNIO: RPG (ALFA 0.1) — LÓGICA DA APLICAÇÃO, REGRAS, ROLADOR E SUBSISTEMAS
+// DECLÍNIO: RPG (BETA 1.1+ PARANORMALSUP) — LÓGICA DA APLICAÇÃO, REGRAS, ROLADOR E SUBSISTEMAS
 // =============================================================================
 import {
   DICE_STEPS,
@@ -343,12 +343,37 @@ function getSelectedArchAbilities(charObj = state) {
     .filter(Boolean);
 }
 
+function isParanormalPowerId(id) {
+  return PARANORMAL_POWERS.some(p => p.id === id);
+}
+
+function getGenOrParanormalAbilityById(id) {
+  if (!id) return null;
+  return GENERAL_ABILITIES.find(g => g.id === id)
+    || PARANORMAL_POWERS.find(p => p.id === id)
+    || null;
+}
+
+function getActiveParanormalPowerIds(charObj = state) {
+  if (!charObj || !charObj.paranormalMode) return [];
+  const set = new Set(charObj.paranormalPowers || []);
+  const milestones = ['lv2', 'lv4', 'lv5', 'lv8', 'lv9', 'lv12'];
+  const reqLevels = { lv2: 2, lv4: 4, lv5: 5, lv8: 8, lv9: 9, lv12: 12 };
+  milestones.forEach(m => {
+    if ((charObj.level || 1) >= reqLevels[m]) {
+      const id = charObj.genAbilities && charObj.genAbilities[m];
+      if (id && isParanormalPowerId(id)) set.add(id);
+    }
+  });
+  return Array.from(set);
+}
+
 function getSelectedGenAbilities(charObj = state) {
   const milestones = ['lv2', 'lv4', 'lv5', 'lv8', 'lv9', 'lv12'];
   const reqLevels = { lv2: 2, lv4: 4, lv5: 5, lv8: 8, lv9: 9, lv12: 12 };
   return milestones
     .filter(m => charObj.level >= reqLevels[m] && charObj.genAbilities[m])
-    .map(m => GENERAL_ABILITIES.find(g => g.id === charObj.genAbilities[m]))
+    .map(m => getGenOrParanormalAbilityById(charObj.genAbilities[m]))
     .filter(Boolean);
 }
 
@@ -490,7 +515,8 @@ function getDerivedStats(charObj = state) {
 
   const inv = charObj.inventory || [];
   const hasColdGear = inv.some(i => i.catalogId === 'roupa_frio' && i.equipped);
-  if (charObj.paranormalMode && (charObj.paranormalPowers || []).includes('pele_cinzenta')) {
+  const activeParaPowers = getActiveParanormalPowerIds(charObj);
+  if (activeParaPowers.includes('pele_cinzenta')) {
     ppPerm += 1;
   }
 
@@ -544,7 +570,7 @@ function getDerivedStats(charObj = state) {
 
   // Limite máximo de Vontade (conta múltiplas sequelas #3)
   const maxWill = Math.max(0, 3 - countTraumaPrefix('3.', charObj));
-  const powerPenalty = charObj.paranormalMode ? (charObj.paranormalPowers || []).length : 0;
+  const powerPenalty = activeParaPowers.length;
   const maxStress = Math.max(3, 6 - powerPenalty);
   const maxPermStress = (charObj.tipo === 'tocado' && charObj.level >= 10) ? 5 : 4;
 
@@ -1554,14 +1580,16 @@ function renderAbilitiesPage() {
 
   genMilestones.forEach(m => {
     const chosenId = state.genAbilities[m.key];
-    const chosen = GENERAL_ABILITIES.find(g => g.id === chosenId);
+    const chosen = getGenOrParanormalAbilityById(chosenId);
     if (chosen) {
+      const isParaPower = isParanormalPowerId(chosenId);
       blocks.push(`
-        <div class="dossier-card p-3 rounded-sm">
+        <div class="dossier-card p-3 rounded-sm ${isParaPower ? 'border-purple-700/70' : ''}">
           <div class="flex items-center justify-between gap-2 mb-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="font-mono text-[9px] font-black px-1.5 py-0.5 bg-zinc-800 text-white dark:bg-zinc-200 dark:text-black uppercase">GERAL NV. ${m.lv}</span>
+              <span class="font-mono text-[9px] font-black px-1.5 py-0.5 ${isParaPower ? 'bg-purple-700 text-white' : 'bg-zinc-800 text-white dark:bg-zinc-200 dark:text-black'} uppercase">${isParaPower ? `🕯 PODER PARANORMAL • NV. ${m.lv}` : `GERAL NV. ${m.lv}`}</span>
               <h4 class="font-mono text-xs font-black uppercase">${chosen.name}</h4>
+              ${isParaPower ? '<span class="font-mono text-[9px] font-bold text-purple-700 dark:text-purple-400">(-1 Estresse Máx.)</span>' : ''}
             </div>
             <button onclick="openAbilityPickerModal('gen', '${m.key}')" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm no-print edit-only">Trocar</button>
           </div>
@@ -1643,12 +1671,15 @@ function openAbilityPickerModal(kind, milestoneKey) {
     }).join('');
   } else {
     title.textContent = `HABILIDADES GERAIS (${milestoneKey.toUpperCase()})`;
-    sub.textContent = 'Selecione uma Habilidade Geral cujos pré-requisitos você cumpre.';
+    sub.textContent = state.paranormalMode
+      ? 'Selecione uma Habilidade Geral ou um Poder Paranormal (custa -1 Estresse Máx.).'
+      : 'Selecione uma Habilidade Geral cujos pré-requisitos você cumpre.';
     const pickedList = Object.entries(state.genAbilities)
       .filter(([k, v]) => k !== milestoneKey && v)
       .map(([, v]) => v);
+    const activeParaSet = new Set(state.paranormalPowers || []);
 
-    list.innerHTML = GENERAL_ABILITIES.map(g => {
+    const genItemsHtml = GENERAL_ABILITIES.map(g => {
       const countPicked = pickedList.filter(x => x === g.id).length;
       const blockedByLimit = (!g.repeatable && !g.maxCount && countPicked >= 1) || (g.maxCount && countPicked >= g.maxCount);
       const prereqOk = checkGenPrereq(g);
@@ -1670,6 +1701,36 @@ function openAbilityPickerModal(kind, milestoneKey) {
         </div>
       `;
     }).join('');
+
+    const paraItemsHtml = state.paranormalMode ? `
+      <div class="pt-2 mt-2 border-t border-purple-700/40">
+        <span class="block font-mono text-[10px] font-black uppercase text-purple-700 dark:text-purple-400 mb-2">🕯 Poderes Paranormais (Opcionais como Habilidade Geral • -1 Estresse Máx.)</span>
+        <div class="space-y-2">
+          ${PARANORMAL_POWERS.map(p => {
+            const selected = state.genAbilities[milestoneKey] === p.id;
+            const alreadyTakenElsewhere = pickedList.includes(p.id) || (activeParaSet.has(p.id) && !selected);
+            const disabled = alreadyTakenElsewhere;
+            return `
+              <div class="dossier-card p-3 rounded-sm border-purple-700/50 flex items-start justify-between gap-3 ${disabled ? 'opacity-50' : ''}">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-mono text-[9px] font-black px-1.5 py-0.5 bg-purple-700 text-white rounded-sm uppercase">🕯 Paranormal</span>
+                    <h4 class="font-mono text-xs font-black uppercase">${p.name}</h4>
+                    <span class="font-mono text-[10px] px-1.5 py-0.5 border border-purple-700/60 text-purple-700 dark:text-purple-400">-1 Estresse Máx.</span>
+                  </div>
+                  <p class="text-xs opacity-85 mt-1">${p.desc}</p>
+                </div>
+                <button onclick="confirmPickAbility('${p.id}')" ${disabled ? 'disabled' : ''} class="${selected ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1.5 text-[11px] rounded-sm shrink-0">
+                  ${alreadyTakenElsewhere ? 'Já possui' : selected ? 'Selecionada' : 'Escolher'}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    list.innerHTML = genItemsHtml + paraItemsHtml;
   }
 
   modal.classList.remove('hidden');
@@ -1702,7 +1763,27 @@ function confirmPickAbility(abilityId) {
   if (currentPickerContext.kind === 'arch') {
     state.archAbilities[currentPickerContext.milestoneKey] = abilityId;
   } else {
-    state.genAbilities[currentPickerContext.milestoneKey] = abilityId;
+    const key = currentPickerContext.milestoneKey;
+    const oldId = state.genAbilities[key];
+    state.genAbilities[key] = abilityId;
+
+    const list = state.paranormalPowers || [];
+    let updated = [...list];
+    if (oldId && oldId !== abilityId && isParanormalPowerId(oldId)) {
+      const stillInGen = Object.values(state.genAbilities).includes(oldId);
+      if (!stillInGen) {
+        updated = updated.filter(id => id !== oldId);
+      }
+    }
+    if (isParanormalPowerId(abilityId) && !updated.includes(abilityId)) {
+      updated.push(abilityId);
+    }
+    state.paranormalPowers = updated;
+
+    const stats = getDerivedStats();
+    if (state.stress > stats.maxStress) {
+      state.stress = stats.maxStress;
+    }
   }
   closeAbilityPickerModal();
   saveAndRender();
@@ -3661,6 +3742,33 @@ function wizardUpdateDraftField(field, value) {
   updateWizardLivePreview();
 }
 
+function wizardToggleParanormal() {
+  const d = wizardState.draft;
+  if (!d) return;
+  d.paranormalMode = !d.paranormalMode;
+  if (!d.paranormalMode) {
+    if (d.tipo && TIPOS[d.tipo] && TIPOS[d.tipo].paranormal) {
+      d.tipo = '';
+      d.tipoSkillChoices = { d6: [], d8: [], d10: [] };
+    }
+    if (d.arquetipo && ARQUETIPOS[d.arquetipo] && ARQUETIPOS[d.arquetipo].paranormal) {
+      d.arquetipo = '';
+      d.archAbilities.lv1 = '';
+    }
+    ['d6', 'd8', 'd10'].forEach(t => {
+      d.tipoSkillChoices[t] = (d.tipoSkillChoices[t] || []).filter(id => id !== 'ocultismo');
+    });
+  }
+  renderWizard();
+}
+
+function wizardSetTocadoAttr(attr) {
+  const d = wizardState.draft;
+  if (!d) return;
+  d.tocadoAttrChoice = attr === 'corpo' ? 'corpo' : 'alma';
+  renderWizard();
+}
+
 function wizardSelectTipo(tipoId) {
   const d = wizardState.draft;
   if (d.tipo !== tipoId) {
@@ -3783,10 +3891,20 @@ function renderWizard() {
             <label class="block font-mono text-[10px] font-bold uppercase mb-1">Conceito &amp; Histórico</label>
             <textarea rows="3" oninput="wizardUpdateDraftField('concept', this.value)" placeholder="Quem era antes do Declínio? Qual sua motivação para continuar vivo?" class="dossier-input w-full px-3 py-2 text-xs rounded-sm">${escapeHTML(d.concept)}</textarea>
           </div>
+          <div class="p-3 rounded-sm border ${d.paranormalMode ? 'border-purple-700 bg-purple-900/15 dark:bg-purple-950/35' : 'border-current/25'} flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div class="font-mono text-xs font-black uppercase ${d.paranormalMode ? 'text-purple-700 dark:text-purple-400' : ''}">🕯 Suplemento Paranormal — ${d.paranormalMode ? 'ATIVADO' : 'Desativado'}</div>
+              <p class="text-[11px] opacity-80 mt-0.5">Ative para liberar os Tipos (Sensitivo e Tocado), 4 Arquétipos paranormais, perícia Ocultismo, Rituais e Poderes Paranormais.</p>
+            </div>
+            <button type="button" onclick="wizardToggleParanormal()" class="${d.paranormalMode ? 'btn-accent-fear' : 'btn-tactical'} px-3 py-1.5 text-[11px] rounded-sm shrink-0">
+              ${d.paranormalMode ? '✓ Paranormal Ativo' : 'Ativar Paranormal'}
+            </button>
+          </div>
         </div>
       </div>
     `;
   } else if (step === 2) {
+    const visibleTipos = Object.values(TIPOS).filter(t => d.paranormalMode || !t.paranormal);
     body.innerHTML = `
       <div class="space-y-3">
         <div>
@@ -3794,21 +3912,34 @@ function renderWizard() {
           <p class="text-xs opacity-80 mt-0.5">Define a característica marcante do personagem, aumento de passo em 1 Atributo, PV/PC iniciais, perícias iniciais e sua habilidade de Tipo.</p>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-          ${Object.values(TIPOS).map(t => `
+          ${visibleTipos.map(t => {
+            const attrLabel = t.id === 'tocado' ? 'CORPO ou ALMA' : t.attrBonus.toUpperCase();
+            const fixedTxt = t.fixedSkills && t.fixedSkills.ocultismo ? 'Ocultismo (d6), ' : '';
+            return `
             <div onclick="wizardSelectTipo('${t.id}')" class="wizard-choice-card p-3.5 rounded-sm ${d.tipo === t.id ? 'selected' : ''}">
               <div class="flex items-center justify-between mb-1.5">
-                <h5 class="font-mono text-base font-black uppercase">${t.name}</h5>
-                <span class="font-mono text-[10px] font-black px-1.5 py-0.5 border border-current">+1 ${t.attrBonus.toUpperCase()}</span>
+                <h5 class="font-mono text-base font-black uppercase">${t.name}${t.paranormal ? ' 🕯' : ''}</h5>
+                <span class="font-mono text-[10px] font-black px-1.5 py-0.5 border border-current">+1 ${attrLabel}</span>
               </div>
               <div class="font-mono text-[11px] space-y-1 mb-2 pb-2 border-b border-current/25">
                 <div><b>PV:</b> CORPO + ${t.pvBase} (+${t.pvStep} Nv 4/8/12)</div>
                 <div><b>PC:</b> ALMA + ${t.pcBase} (+${t.pcStep} Nv 4/8/12)</div>
-                <div><b>Perícias:</b> ${formatSkillGrantText(t.skillGrants)}</div>
+                <div><b>Perícias:</b> ${fixedTxt}${formatSkillGrantText(t.skillGrants)}</div>
               </div>
               <p class="text-[11px] leading-snug"><b>${t.abilityName}:</b> ${t.abilityDesc}</p>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
+        ${d.tipo === 'tocado' ? `
+          <div class="dossier-box p-3 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-purple-700/60">
+            <span class="font-mono text-xs font-black uppercase text-purple-700 dark:text-purple-400">Tocado — Escolha o Atributo do +1 passo:</span>
+            <div class="flex gap-2">
+              <button type="button" onclick="wizardSetTocadoAttr('corpo')" class="${d.tocadoAttrChoice === 'corpo' ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1 text-[11px] rounded-sm">+1 CORPO</button>
+              <button type="button" onclick="wizardSetTocadoAttr('alma')" class="${(d.tocadoAttrChoice || 'alma') === 'alma' ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1 text-[11px] rounded-sm">+1 ALMA</button>
+            </div>
+          </div>
+        ` : ''}
       </div>
     `;
   } else if (step === 3) {
@@ -3834,7 +3965,8 @@ function renderWizard() {
     `;
   } else if (step === 4) {
     const q = (wizardState.archSearch || '').trim().toLowerCase();
-    const list = Object.values(ARQUETIPOS)
+    const availableArchs = Object.values(ARQUETIPOS).filter(a => d.paranormalMode || !a.paranormal);
+    const list = availableArchs
       .sort((a, b) => a.name.localeCompare(b.name))
       .filter(a => !q || a.name.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q));
     const selectedArch = ARQUETIPOS[d.arquetipo];
@@ -3843,8 +3975,8 @@ function renderWizard() {
       <div class="space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h4 class="font-mono text-sm font-black uppercase">Fase 4 — Arquétipo &amp; Habilidade Inicial (20 opções)</h4>
-            <p class="text-xs opacity-80">Escolha quem você era antes do colapso (concede 2 perícias: d8 e d6) e selecione 1 das 4 habilidades.</p>
+            <h4 class="font-mono text-sm font-black uppercase">Fase 4 — Arquétipo &amp; Habilidade Inicial (${availableArchs.length} opções)</h4>
+            <p class="text-xs opacity-80">Escolha quem você era antes do colapso (concede 2 perícias: d8 e d6) e selecione 1 das 5 habilidades.</p>
           </div>
           <input type="text" id="wizard-arch-search" value="${escapeHTML(wizardState.archSearch)}" oninput="wizardFilterArch(this.value)" placeholder="Filtrar arquétipo..." class="dossier-input px-2.5 py-1.5 text-xs rounded-sm sm:w-52" />
         </div>
@@ -3911,7 +4043,7 @@ function renderWizard() {
               <button onclick="wizardSetD6Attr('${k}')" class="wizard-choice-card p-2.5 rounded-sm text-center ${d6Key === k ? 'selected' : ''}">
                 <span class="block font-mono text-[10px] font-bold uppercase opacity-75">${k}</span>
                 <span class="block font-mono text-xl font-black">${stats.attrs[k]}</span>
-                <span class="block font-mono text-[9px] opacity-75">Base: ${d.baseAttributes[k]}${tipoObj && tipoObj.attrBonus === k ? ' (+1 Tipo)' : ''}</span>
+                <span class="block font-mono text-[9px] opacity-75">Base: ${d.baseAttributes[k]}${tipoObj && ((tipoObj.id === 'tocado' ? (d.tocadoAttrChoice || 'alma') : tipoObj.attrBonus) === k) ? ' (+1 Tipo)' : ''}</span>
               </button>
             `).join('')}
           </div>
@@ -3925,16 +4057,18 @@ function renderWizard() {
             </div>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 max-h-60 overflow-y-auto p-1">
-            ${SKILLS_DATA.map(sk => {
+            ${SKILLS_DATA.filter(sk => d.paranormalMode || !sk.paranormal).map(sk => {
               const archDie = archObj && archObj.skills[sk.id];
+              const fixedDie = tipoObj && tipoObj.fixedSkills && tipoObj.fixedSkills[sk.id];
+              const lockedDie = archDie || fixedDie;
               return `
                 <div class="dossier-card px-2 py-1.5 rounded-sm flex items-center justify-between gap-1">
                   <div class="min-w-0">
                     <span class="text-[11px] font-bold truncate block">${sk.name}</span>
-                    ${archDie ? `<span class="font-mono text-[9px] font-black text-emerald-700 dark:text-emerald-400">ARQ: ${archDie}</span>` : ''}
+                    ${archDie ? `<span class="font-mono text-[9px] font-black text-emerald-700 dark:text-emerald-400">ARQ: ${archDie}</span>` : fixedDie ? `<span class="font-mono text-[9px] font-black text-purple-700 dark:text-purple-400">TIPO: ${fixedDie}</span>` : ''}
                   </div>
                   <div class="flex gap-1 shrink-0">
-                    ${archDie ? `<span class="font-mono text-[10px] font-black px-1.5 border border-current">${archDie}</span>` : tiers.map(t => {
+                    ${lockedDie ? `<span class="font-mono text-[10px] font-black px-1.5 border border-current">${lockedDie}</span>` : tiers.map(t => {
                       const active = d.tipoSkillChoices[t].includes(sk.id);
                       return `<button onclick="wizardToggleSkill('${sk.id}', '${t}')" class="px-1.5 h-5 font-mono text-[9px] border border-current rounded-sm ${active ? 'bg-black text-white dark:bg-white dark:text-black font-black' : 'opacity-45 hover:opacity-100'}">${t}</button>`;
                     }).join('')}
@@ -5968,7 +6102,7 @@ function renderCampaignRulesHTML(isGM) {
     <div class="dossier-box p-4 rounded-sm space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2 border-b border-current pb-2">
         <div>
-          <h4 class="font-mono text-xs font-black uppercase">⚙ REGRAS OPCIONAIS DA MESA (BETA 1.0)</h4>
+          <h4 class="font-mono text-xs font-black uppercase">⚙ REGRAS OPCIONAIS DA MESA (BETA 1.1)</h4>
           <p class="text-[11px] opacity-75">${isGM ? 'Como Mestre, você ativa ou desativa as regras abaixo para toda a campanha.' : 'Visualização das regras ativas definidas pelo Mestre.'}</p>
         </div>
         <div class="flex gap-2">
@@ -6190,12 +6324,37 @@ function castRitual(ritualId) {
 
 function toggleParanormalPower(powerId) {
   if (!state) return;
-  const list = state.paranormalPowers || [];
-  if (list.includes(powerId)) {
-    state.paranormalPowers = list.filter(id => id !== powerId);
+  const activeIds = getActiveParanormalPowerIds(state);
+  const isCurrentlyActive = activeIds.includes(powerId);
+  const milestones = [
+    { key: 'lv2', lv: 2 },
+    { key: 'lv4', lv: 4 },
+    { key: 'lv5', lv: 5 },
+    { key: 'lv8', lv: 8 },
+    { key: 'lv9', lv: 9 },
+    { key: 'lv12', lv: 12 }
+  ];
+
+  if (isCurrentlyActive) {
+    state.paranormalPowers = (state.paranormalPowers || []).filter(id => id !== powerId);
+    milestones.forEach(m => {
+      if (state.genAbilities && state.genAbilities[m.key] === powerId) {
+        state.genAbilities[m.key] = '';
+      }
+    });
   } else {
-    state.paranormalPowers = [...list, powerId];
+    if (!(state.paranormalPowers || []).includes(powerId)) {
+      state.paranormalPowers = [...(state.paranormalPowers || []), powerId];
+    }
+    const alreadyInGen = milestones.some(m => (state.level || 1) >= m.lv && state.genAbilities && state.genAbilities[m.key] === powerId);
+    if (!alreadyInGen) {
+      const emptySlot = milestones.find(m => (state.level || 1) >= m.lv && !(state.genAbilities && state.genAbilities[m.key]));
+      if (emptySlot) {
+        state.genAbilities[emptySlot.key] = powerId;
+      }
+    }
   }
+
   const stats = getDerivedStats();
   if (state.stress > stats.maxStress) {
     state.stress = stats.maxStress;
@@ -6216,7 +6375,7 @@ function renderParanormalPanel(stats) {
   const almaMax = dieMax(stats.attrs.alma || 'd6');
   const ritualLimit = Math.floor(almaMax / 2);
   const knownIds = state.knownRituals || [];
-  const activePowers = state.paranormalPowers || [];
+  const activePowers = getActiveParanormalPowerIds(state);
   const availableRituals = PARANORMAL_RITUALS.filter(r => !knownIds.includes(r.id));
 
   panel.innerHTML = `
@@ -6290,6 +6449,8 @@ Object.assign(window, {
   togglePlayMode,
   toggleParanormalMode,
   setTocadoAttr,
+  wizardToggleParanormal,
+  wizardSetTocadoAttr,
   learnRitual,
   forgetRitual,
   castRitual,
