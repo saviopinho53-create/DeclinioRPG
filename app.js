@@ -46,6 +46,22 @@ let cloudSyncStatusText = 'Local';
 let rollHistory = [];
 let lastRollResult = null;
 let rollerWeaponContext = null;
+let rollerFlags = {
+  isDodge: false,
+  isUnarmed: false,
+  gravetoD6: false,
+  sacrificioStep: false,
+  cansacoStep: false,
+  golpePesado: false,
+  diaCacador: false,
+  clarearIdeias: false,
+  impulso: false,
+  pesLeves: false,
+  reflexosCorrida: false,
+  ataqueAcrobatico: false,
+  dissecacao: false
+};
+let damageReductionRoll = 0;
 
 let balanceState = { d1: null, d2: null, poolLeft: null, history: [] };
 let lockState = null;
@@ -990,6 +1006,8 @@ function renderSheet() {
     document.getElementById('dying-rounds-pips').innerHTML = [1, 2, 3].map(r => `
       <button onclick="toggleDyingRound(${r})" class="pip-box pip-dying rounded-sm ${state.dyingRounds >= r ? 'active' : ''}" title="Rodada ${r} de 3">${r}</button>
     `).join('');
+    const duroBtn = document.getElementById('btn-duro-matar');
+    if (duroBtn) duroBtn.classList.toggle('hidden', !hasArchAbility('duro_de_matar'));
   }
 
   // Vitals & Bars
@@ -1681,14 +1699,34 @@ function renderInventory(slotsInfo) {
 }
 
 // =============================================================================
-// 9. OFFICIAL DECLÍNIO DICE ROLLER (RA, RB, CRÍTICO, FALHA, MEDO, ARMAS)
+// 9. OFFICIAL DECLÍNIO DICE ROLLER (RA, RB, CRÍTICO, MEDO & HABILIDADES)
 // =============================================================================
 function rollDie(sides) {
   return Math.floor(Math.random() * sides) + 1;
 }
 
+function resetRollerFlags(opts = {}) {
+  rollerFlags = {
+    isDodge: !!opts.isDodge,
+    isUnarmed: !!opts.isUnarmed,
+    gravetoD6: false,
+    sacrificioStep: false,
+    cansacoStep: false,
+    golpePesado: false,
+    diaCacador: false,
+    clarearIdeias: false,
+    impulso: false,
+    pesLeves: false,
+    reflexosCorrida: false,
+    ataqueAcrobatico: false,
+    dissecacao: false
+  };
+}
+
 function openRollerModal(opts = {}) {
   rollerWeaponContext = opts.weapon || null;
+  resetRollerFlags(opts);
+
   const attrSel = document.getElementById('roller-attr');
   const skillSel = document.getElementById('roller-skill');
   const dtInput = document.getElementById('roller-dt');
@@ -1712,7 +1750,8 @@ function openRollerModal(opts = {}) {
     weaponBar.classList.add('hidden');
   }
 
-  document.getElementById('roller-context-subtitle').textContent = opts.title || 'Atributo + Perícia (máx. 4 dados válidos; soma os 3 maiores)';
+  document.getElementById('roller-context-subtitle').textContent =
+    opts.title || 'Atributo + Perícia (máx. 4 dados válidos; soma os 3 maiores)';
   updateRollerPreview();
   renderRollHistory();
 
@@ -1736,19 +1775,198 @@ function getRollerDicePool() {
   const extra2 = document.getElementById('roller-extra2').value;
 
   const pool = [];
-  pool.push({ label: attrKey.toUpperCase(), die: attrs[attrKey] || 'd6' });
+  pool.push({ label: attrKey.toUpperCase(), die: attrs[attrKey] || 'd6', isSkill: false });
 
   if (skillId) {
     const sk = SKILLS_DATA.find(s => s.id === skillId);
-    const baseSkDie = getSkillDie(skillId);
+    let baseSkDie = getSkillDie(skillId);
+    if (rollerFlags.gravetoD6 && baseSkDie === 'd4') baseSkDie = 'd6';
     const modSkDie = stepUp(baseSkDie, stepMod);
-    pool.push({ label: sk ? sk.name : skillId, die: modSkDie });
+    pool.push({ label: sk ? sk.name : skillId, die: modSkDie, isSkill: true, skillId });
   }
-  if (extra1) pool.push({ label: 'Extra 1', die: extra1 });
-  if (extra2) pool.push({ label: 'Extra 2', die: extra2 });
+  if (extra1) pool.push({ label: 'Extra 1', die: extra1, isSkill: false });
+  if (extra2) pool.push({ label: 'Extra 2', die: extra2, isSkill: false });
 
-  // Limite oficial de 4 dados válidos (p. 26)
   return pool.slice(0, 4);
+}
+
+function renderRollerAbilities() {
+  const bar = document.getElementById('roller-abilities-bar');
+  const list = document.getElementById('roller-abilities-list');
+  if (!bar || !list) return;
+
+  const attrKey = document.getElementById('roller-attr').value;
+  const skillId = document.getElementById('roller-skill').value;
+  const skillObj = SKILLS_DATA.find(s => s.id === skillId);
+  const skillDie = skillId ? getSkillDie(skillId) : 'd4';
+  const isTrained = skillDie !== 'd4';
+  const isMelee = rollerFlags.isUnarmed || (rollerWeaponContext && rollerWeaponContext.cat === 'melee');
+  const isAttack = !!rollerWeaponContext || rollerFlags.isUnarmed;
+
+  const btns = [];
+
+  // Esperto: Clarear Ideias (1 PC -> +2 em perícia Geral/Técnica treinada, ou qualquer treinada no Nv 10+)
+  if (state.tipo === 'esperto' && skillObj && isTrained) {
+    const eligible = state.level >= 10 || skillObj.cat === 'GERAIS' || skillObj.cat === 'TÉCNICAS';
+    if (eligible && !rollerFlags.clarearIdeias) {
+      btns.push(`<button onclick="activatePreRollAbility('clarear')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">💡 Clarear Ideias (-1 PC: +2)</button>`);
+    }
+  }
+
+  // Estilo Prático (Nv 1): Impulso (2 PC -> +1d4)
+  if (state.estilo === 'pratico' && !rollerFlags.impulso) {
+    btns.push(`<button onclick="activatePreRollAbility('impulso')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">⚡ Impulso (-2 PC: +1d4)</button>`);
+  }
+
+  // Geral: Pés Leves (1 PC -> +1d4 em Furtividade)
+  if (hasGenAbility('pes_leves') && skillId === 'furtividade' && !rollerFlags.pesLeves) {
+    btns.push(`<button onclick="activatePreRollAbility('pes_leves')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">🦶 Pés Leves (-1 PC: +1d4)</button>`);
+  }
+
+  // Faz-Tudo: Graveto Pra Toda Obra (2 PC -> rolar perícia d4 como d6)
+  if (hasArchAbility('graveto_toda_obra') && skillId && skillDie === 'd4' && !rollerFlags.gravetoD6) {
+    btns.push(`<button onclick="activatePreRollAbility('graveto')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">🔧 Graveto (-2 PC: usar d6)</button>`);
+  }
+
+  // Fanático: Sacrifício Necessário (1d4 dano em si -> +1 passo em ataque ou CORPO)
+  if (hasArchAbility('sacrificio_necessario') && (isAttack || attrKey === 'corpo') && !rollerFlags.sacrificioStep) {
+    btns.push(`<button onclick="activatePreRollAbility('sacrificio')" class="btn-accent-pv px-2 py-1 text-[10px] rounded-sm">🩸 Sacrifício Necessário (-1d4 PV: +1 passo)</button>`);
+  }
+
+  // Trabalhador Rural: Cansaço Laboral (+2 Estresse -> +1 passo até d12)
+  if (hasArchAbility('cansaco_laboral') && !rollerFlags.cansacoStep) {
+    btns.push(`<button onclick="activatePreRollAbility('cansaco')" class="btn-accent-pv px-2 py-1 text-[10px] rounded-sm">😓 Cansaço Laboral (+2 Estresse: +1 passo)</button>`);
+  }
+
+  // Geral: Golpe Pesado (2 PC -> +1d4 dano corpo a corpo / desarmado)
+  if (hasGenAbility('golpe_pesado') && isMelee && !rollerFlags.golpePesado) {
+    btns.push(`<button onclick="activatePreRollAbility('golpe_pesado')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">💪 Golpe Pesado (-2 PC: +1d4 dano)</button>`);
+  }
+
+  // Caçador: Dia do Caçador (+1 dano na Presa)
+  if (hasArchAbility('dia_cacador') && isAttack) {
+    btns.push(`<button onclick="togglePreRollFlag('diaCacador')" class="${rollerFlags.diaCacador ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">🎯 Presa (+1 dano)</button>`);
+  }
+
+  // Paramédico: Dissecação Técnica (3 PC -> substitui por Medicina/Biologia e usa RA no dano)
+  if (hasArchAbility('dissecacao_tecnica') && isAttack && !rollerFlags.dissecacao) {
+    btns.push(`<button onclick="activatePreRollAbility('dissecacao')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">🩺 Dissecação Técnica (-3 PC: Medicina/RA)</button>`);
+  }
+
+  // Acrobata: Ataque Acrobático (1 Vontade -> usa Reflexos/Atletismo e dado da perícia no dano)
+  if (hasArchAbility('ataque_acrobatico') && rollerFlags.isUnarmed && !rollerFlags.ataqueAcrobatico) {
+    btns.push(`<button onclick="activatePreRollAbility('acrobatico')" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">🤸 Ataque Acrobático (-1 Vontade)</button>`);
+  }
+
+  // Professor: Raciocínio Dedutivo (1 Vontade -> substitui Percepção/Sobrevivência/Persuasão por Investigação)
+  if (hasArchAbility('raciocinio_dedutivo') && ['percepcao', 'sobrevivencia', 'persuasao'].includes(skillId)) {
+    btns.push(`<button onclick="activatePreRollAbility('dedutivo')" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">🔍 Raciocínio Dedutivo (-1 Vontade: Investigação)</button>`);
+  }
+
+  // Piloto: Reflexos de Corrida (3 PC -> +1d6 na Esquiva)
+  if (hasArchAbility('reflexos_corrida') && rollerFlags.isDodge && !rollerFlags.reflexosCorrida) {
+    btns.push(`<button onclick="activatePreRollAbility('reflexos_corrida')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">🏎 Reflexos de Corrida (-3 PC: +1d6)</button>`);
+  }
+
+  // Artista Marcial: Tática de Ringue (Passiva em desarmado)
+  if (hasArchAbility('tatica_ringue') && rollerFlags.isUnarmed) {
+    btns.push(`<span class="font-mono text-[10px] font-bold px-2 py-1 border border-emerald-700 text-emerald-700 dark:text-emerald-400 rounded-sm">🥊 Tática de Ringue (+1 acerto/+1 dano ativo)</span>`);
+  }
+
+  bar.classList.toggle('hidden', btns.length === 0);
+  list.innerHTML = btns.join('');
+}
+
+function addExtraDieSlot(dieStr) {
+  const e1 = document.getElementById('roller-extra1');
+  const e2 = document.getElementById('roller-extra2');
+  if (!e1.value) e1.value = dieStr;
+  else if (!e2.value) e2.value = dieStr;
+  else showToast('Limite de dados extras atingido neste painel.');
+}
+
+function adjustStepSelect(delta) {
+  const sel = document.getElementById('roller-step-mod');
+  const next = Math.max(-2, Math.min(2, (parseInt(sel.value, 10) || 0) + delta));
+  sel.value = String(next);
+}
+
+function togglePreRollFlag(flagName) {
+  rollerFlags[flagName] = !rollerFlags[flagName];
+  updateRollerPreview();
+}
+
+function activatePreRollAbility(kind) {
+  const flatEl = document.getElementById('roller-flat-mod');
+  if (kind === 'clarear') {
+    if (state.pcCurrent < 1) return showToast('PC insuficiente (precisa de 1 PC).');
+    state.pcCurrent -= 1;
+    rollerFlags.clarearIdeias = true;
+    flatEl.value = String((parseInt(flatEl.value, 10) || 0) + 2);
+    showToast('💡 Clarear Ideias (-1 PC): +2 aplicado ao teste.');
+  } else if (kind === 'impulso') {
+    if (state.pcCurrent < 2) return showToast('PC insuficiente (precisa de 2 PC).');
+    state.pcCurrent -= 2;
+    rollerFlags.impulso = true;
+    addExtraDieSlot('d4');
+    showToast('⚡ Impulso (-2 PC): +1d4 adicionado.');
+  } else if (kind === 'pes_leves') {
+    if (state.pcCurrent < 1) return showToast('PC insuficiente (precisa de 1 PC).');
+    state.pcCurrent -= 1;
+    rollerFlags.pesLeves = true;
+    addExtraDieSlot('d4');
+    showToast('🦶 Pés Leves (-1 PC): +1d4 em Furtividade.');
+  } else if (kind === 'graveto') {
+    if (state.pcCurrent < 2) return showToast('PC insuficiente (precisa de 2 PC).');
+    state.pcCurrent -= 2;
+    rollerFlags.gravetoD6 = true;
+    showToast('🔧 Graveto Pra Toda Obra (-2 PC): perícia elevada para d6.');
+  } else if (kind === 'sacrificio') {
+    const loss = rollDie(4);
+    rollerFlags.sacrificioStep = true;
+    adjustStepSelect(1);
+    adjustResource('pvCurrent', -loss);
+    showToast(`🩸 Sacrifício Necessário: sofreu ${loss} de dano e recebeu +1 passo!`);
+  } else if (kind === 'cansaco') {
+    rollerFlags.cansacoStep = true;
+    adjustStepSelect(1);
+    addStress(2, 'Cansaço Laboral');
+  } else if (kind === 'golpe_pesado') {
+    if (state.pcCurrent < 2) return showToast('PC insuficiente (precisa de 2 PC).');
+    state.pcCurrent -= 2;
+    rollerFlags.golpePesado = true;
+    showToast('💪 Golpe Pesado (-2 PC): +1d4 será somado ao dano.');
+  } else if (kind === 'dissecacao') {
+    if (state.pcCurrent < 3) return showToast('PC insuficiente (precisa de 3 PC).');
+    state.pcCurrent -= 3;
+    rollerFlags.dissecacao = true;
+    const medDie = dieMax(getSkillDie('medicina'));
+    const bioDie = dieMax(getSkillDie('biologia'));
+    document.getElementById('roller-skill').value = medDie >= bioDie ? 'medicina' : 'biologia';
+    document.getElementById('roller-use-ra').checked = true;
+    showToast('🩺 Dissecação Técnica (-3 PC): perícia trocada e RA ativada para dano!');
+  } else if (kind === 'acrobatico') {
+    if (state.willpower < 1) return showToast('Sem Marcadores de Vontade!');
+    state.willpower -= 1;
+    rollerFlags.ataqueAcrobatico = true;
+    const refDie = dieMax(getSkillDie('reflexos'));
+    const athDie = dieMax(getSkillDie('atletismo'));
+    document.getElementById('roller-skill').value = refDie >= athDie ? 'reflexos' : 'atletismo';
+    showToast('🤸 Ataque Acrobático (-1 Vontade): usando Reflexos/Atletismo!');
+  } else if (kind === 'dedutivo') {
+    if (state.willpower < 1) return showToast('Sem Marcadores de Vontade!');
+    state.willpower -= 1;
+    document.getElementById('roller-skill').value = 'investigacao';
+    showToast('🔍 Raciocínio Dedutivo (-1 Vontade): substituído por Investigação.');
+  } else if (kind === 'reflexos_corrida') {
+    if (state.pcCurrent < 3) return showToast('PC insuficiente (precisa de 3 PC).');
+    state.pcCurrent -= 3;
+    rollerFlags.reflexosCorrida = true;
+    addExtraDieSlot('d6');
+    showToast('🏎 Reflexos de Corrida (-3 PC): +1d6 adicionado à Esquiva!');
+  }
+  saveAndRender();
+  updateRollerPreview();
 }
 
 function updateRollerPreview() {
@@ -1758,10 +1976,9 @@ function updateRollerPreview() {
   let txt = `Dados: ${parts.join(' + ')}`;
   if (fear) txt += `  |  👁 Dado de Medo: ${fear}`;
   const tempCount = (state.tempStressEffects || []).length;
-  if (tempCount > 0) {
-    txt += `  |  ⚠ ${tempCount} Estresse Temp. ativo(s)`;
-  }
+  if (tempCount > 0) txt += `  |  ⚠ ${tempCount} Estresse Temp. ativo(s)`;
   document.getElementById('roller-pool-preview').textContent = txt;
+  renderRollerAbilities();
 }
 
 function executeDeclinioRoll() {
@@ -1769,8 +1986,8 @@ function executeDeclinioRoll() {
   const dt = parseInt(document.getElementById('roller-dt').value, 10) || 0;
   const flatMod = parseInt(document.getElementById('roller-flat-mod').value, 10) || 0;
   const attrKey = document.getElementById('roller-attr').value;
+  const skillId = document.getElementById('roller-skill').value;
 
-  // Sequelas #7, #8, #9 (-1 fixo em INTELECTO, CORPO, ALMA)
   let traumaFlat = 0;
   if (attrKey === 'corpo') traumaFlat -= countTraumaPrefix('8.');
   if (attrKey === 'intelecto') traumaFlat -= countTraumaPrefix('7.');
@@ -1778,13 +1995,17 @@ function executeDeclinioRoll() {
   if (attrKey === 'corpo' && state.conditions.includes('fome')) traumaFlat -= 1;
   if (attrKey === 'intelecto' && state.conditions.includes('sede')) traumaFlat -= 1;
 
+  // Tática de Ringue (+1 acerto em ataques desarmados)
+  const ringueHit = (hasArchAbility('tatica_ringue') && rollerFlags.isUnarmed) ? 1 : 0;
+
   const rolls = pool.map((p, idx) => ({
     idx,
     label: p.label,
     die: p.die,
     sides: dieMax(p.die),
     value: rollDie(dieMax(p.die)),
-    discardedByFear: false
+    discardedByFear: false,
+    isSkill: !!p.isSkill
   }));
 
   let fearResult = null;
@@ -1811,10 +2032,21 @@ function executeDeclinioRoll() {
     fearResult,
     overcameFear,
     dt,
-    flatMod: flatMod + traumaFlat,
-    traumaFlat,
+    attrKey,
+    skillId,
+    flatMod: flatMod + traumaFlat + ringueHit,
+    bonusDiceRoll: 0,
+    bonusDiceLabel: '',
     weapon: rollerWeaponContext,
-    useRA: document.getElementById('roller-use-ra').checked
+    isUnarmed: rollerFlags.isUnarmed,
+    useRA: document.getElementById('roller-use-ra').checked,
+    golpePesadoRoll: rollerFlags.golpePesado ? rollDie(4) : 0,
+    diaCacador: rollerFlags.diaCacador,
+    ataqueAcrobatico: rollerFlags.ataqueAcrobatico,
+    rerolledRB: false,
+    usedRoteiro: false,
+    usedParanoia: false,
+    leituraFria: false
   };
 
   computeAndRenderRollResult();
@@ -1824,42 +2056,63 @@ function executeDeclinioRoll() {
 function computeRollSummary(res) {
   const valid = res.rolls.filter(r => !r.discardedByFear);
   const sortedDesc = [...valid].sort((a, b) => b.value - a.value);
-  const kept = sortedDesc.slice(0, 3); // Soma no máximo os 3 maiores (p. 26)
+  const kept = sortedDesc.slice(0, 3);
   const keptSum = kept.reduce((acc, r) => acc + r.value, 0);
   const fearBonus = res.fearResult && res.fearResult.surrendered ? res.fearResult.value : 0;
-  const total = keptSum + res.flatMod + fearBonus;
+  const total = keptSum + res.flatMod + fearBonus + (res.bonusDiceRoll || 0);
 
   const ra = valid.length ? Math.max(...valid.map(r => r.value)) : 0;
   const rb = valid.length ? Math.min(...valid.map(r => r.value)) : 0;
+  const rbDieObj = valid.find(r => r.value === rb) || null;
 
-  // Sucesso Crítico: 2+ dados válidos iguais >= 6
   const counts = {};
   valid.forEach(r => { counts[r.value] = (counts[r.value] || 0) + 1; });
-  const isCrit = Object.entries(counts).some(([v, c]) => parseInt(v, 10) >= 6 && c >= 2);
+  const isCrit = !res.leituraFria && Object.entries(counts).some(([v, c]) => parseInt(v, 10) >= 6 && c >= 2);
   const isFumble = (counts[1] || 0) >= 2;
-
   const passed = isFumble ? false : (isCrit ? true : total >= res.dt);
 
-  // Cálculo de dano se arma
   let damageText = '';
-  if (res.weapon && passed) {
-    const baseRoll = res.useRA ? ra : rb;
-    const dmgMatch = String(res.weapon.damage || '').match(/RB\s*\+\s*(\d+)/i);
-    if (dmgMatch) {
-      let bonus = parseInt(dmgMatch[1], 10);
-      // Bônus de Soldado (... para bellum) ou Trabalhador Rural (Ferramenta de Trabalho)
-      const isHeavyAmmo = (res.weapon.props || []).some(p => p.toLowerCase().includes('munição pesada'));
-      const isTool = (res.weapon.props || []).some(p => p.toLowerCase().includes('ferramenta'));
-      if (isHeavyAmmo && hasArchAbility('para_bellum')) bonus += 1;
-      if (isTool && hasArchAbility('ferramenta_trabalho')) bonus += 1;
+  if ((res.weapon || res.isUnarmed) && passed) {
+    let baseRoll = res.useRA ? ra : rb;
+    let baseTag = res.useRA ? 'RA' : 'RB';
+
+    // Acrobata: Ataque Acrobático usa o dado da perícia como dano
+    if (res.ataqueAcrobatico) {
+      const skDie = res.rolls.find(r => r.isSkill && !r.discardedByFear);
+      if (skDie) {
+        baseRoll = skDie.value;
+        baseTag = skDie.label;
+      }
+    }
+
+    let bonus = 0;
+    const bonusParts = [];
+    if (res.weapon) {
+      const dmgMatch = String(res.weapon.damage || '').match(/RB\s*\+\s*(\d+)/i);
+      if (dmgMatch) {
+        bonus += parseInt(dmgMatch[1], 10);
+        bonusParts.push(`+${dmgMatch[1]} arma`);
+      } else {
+        damageText = `Dano da arma: ${res.weapon.damage}`;
+      }
+    }
+
+    if (!damageText) {
+      const isHeavyAmmo = res.weapon && (res.weapon.props || []).some(p => p.toLowerCase().includes('munição pesada'));
+      const isTool = res.weapon && (res.weapon.props || []).some(p => p.toLowerCase().includes('ferramenta'));
+      if (isHeavyAmmo && hasArchAbility('para_bellum')) { bonus += 1; bonusParts.push('+1 para bellum'); }
+      if (isTool && hasArchAbility('ferramenta_trabalho')) { bonus += 1; bonusParts.push('+1 Ferramenta'); }
+      if (res.isUnarmed && hasArchAbility('tatica_ringue')) { bonus += 1; bonusParts.push('+1 Ringue'); }
+      if (res.diaCacador) { bonus += 1; bonusParts.push('+1 Presa'); }
+      if (res.golpePesadoRoll > 0) { bonus += res.golpePesadoRoll; bonusParts.push(`+${res.golpePesadoRoll} Golpe Pesado`); }
+
       const totalDmg = isCrit ? (baseRoll * 2 + bonus) : (baseRoll + bonus);
-      damageText = `${totalDmg} de dano (${isCrit ? `${baseRoll}+${baseRoll} CRÍTICO` : `${res.useRA ? 'RA' : 'RB'} ${baseRoll}`} + ${bonus})`;
-    } else {
-      damageText = `Dano da arma: ${res.weapon.damage}`;
+      const rollExpr = isCrit ? `${baseRoll}+${baseRoll} CRÍTICO` : `${baseTag} ${baseRoll}`;
+      damageText = `${totalDmg} de dano (${rollExpr}${bonusParts.length ? ' ' + bonusParts.join(' ') : ''})`;
     }
   }
 
-  return { valid, total, ra, rb, isCrit, isFumble, passed, damageText };
+  return { valid, total, ra, rb, rbDieObj, isCrit, isFumble, passed, damageText };
 }
 
 function computeAndRenderRollResult() {
@@ -1872,6 +2125,14 @@ function computeAndRenderRollResult() {
   const s = computeRollSummary(lastRollResult);
   const r = lastRollResult;
 
+  const canImproviso = state.estilo === 'pragmatico';
+  const canLeituraFria = state.estilo === 'tatico' && state.level >= 6;
+  const isRangedSuccess = r.weapon && r.weapon.cat === 'ranged' && s.passed && s.rbDieObj;
+  const canCacadorEficiente = hasArchAbility('cacador_eficiente') && isRangedSuccess && !r.rerolledRB;
+  const skObj = SKILLS_DATA.find(x => x.id === r.skillId);
+  const isSocialFail = !s.passed && skObj && skObj.cat === 'SOCIAIS';
+  const isResFail = !s.passed && r.skillId === 'resiliencia';
+
   const chips = r.rolls.map(d => {
     const cls = ['die-chip rounded-sm'];
     if (d.discardedByFear) cls.push('is-discarded');
@@ -1881,12 +2142,16 @@ function computeAndRenderRollResult() {
       if (s.isCrit && d.value >= 6) cls.push('is-crit');
       if (s.isFumble && d.value === 1) cls.push('is-fumble');
     }
+    const showImproviso = canImproviso && d.value !== 1;
+    const showLeitura = canLeituraFria && !d.discardedByFear;
     return `
       <div class="${cls.join(' ')}">
         <span class="block text-[9px] opacity-70 truncate">${d.label} (${d.die})</span>
         <span class="text-xl font-black">${d.value}</span>
         ${!d.discardedByFear && d.value === s.ra ? `<span class="block text-[8px] font-black text-emerald-700 dark:text-emerald-400">RA</span>` : ''}
         ${!d.discardedByFear && d.value === s.rb && s.rb !== s.ra ? `<span class="block text-[8px] font-black text-blue-700 dark:text-blue-400">RB</span>` : ''}
+        ${showImproviso ? `<button onclick="useImprovisoOnDie(${d.idx})" class="mt-1 block w-full text-[8px] font-black px-1 py-0.5 border border-current rounded-sm hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black" title="Improviso (-2 PC): rerrolar este dado">🎲 -2PC</button>` : ''}
+        ${showLeitura ? `<button onclick="useLeituraFriaOnDie(${d.idx})" class="mt-1 block w-full text-[8px] font-black px-1 py-0.5 border border-amber-700 text-amber-700 dark:text-amber-400 rounded-sm" title="Leitura Fria (Nv 6): definir número válido">❄ Fria</button>` : ''}
       </div>
     `;
   }).join('');
@@ -1911,7 +2176,7 @@ function computeAndRenderRollResult() {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-baseline gap-2">
         <span class="font-mono text-3xl font-black">${s.total}</span>
-        <span class="font-mono text-xs opacity-75">RA: <b>${s.ra}</b> | RB: <b>${s.rb}</b>${r.flatMod ? ` | Mod: ${r.flatMod > 0 ? '+' : ''}${r.flatMod}` : ''}</span>
+        <span class="font-mono text-xs opacity-75">RA: <b>${s.ra}</b> | RB: <b>${s.rb}</b>${r.flatMod ? ` | Mod: ${r.flatMod > 0 ? '+' : ''}${r.flatMod}` : ''}${r.bonusDiceRoll ? ` | ${r.bonusDiceLabel}: +${r.bonusDiceRoll}` : ''}</span>
       </div>
       ${verdictBadge}
     </div>
@@ -1919,9 +2184,11 @@ function computeAndRenderRollResult() {
     ${s.damageText ? `<div class="p-2 bg-red-800 text-white font-mono text-xs font-black rounded-sm">⚔ ${s.damageText}</div>` : ''}
     ${r.overcameFear ? `<div class="p-2 bg-emerald-700 text-white font-mono text-xs font-bold rounded-sm">👁 Você VENCEU O PAVOR! O Dado de Medo foi removido da ficha.</div>` : ''}
     <div class="flex flex-wrap gap-1.5 pt-2 border-t border-current/25">
-      ${r.fearResult && !r.overcameFear && !r.fearResult.surrendered ? `
-        <button onclick="surrenderToFear()" class="btn-accent-fear px-2.5 py-1 text-[10px] rounded-sm">👁 Entregar-se ao Medo (-5 PC, soma +${r.fearResult.value})</button>
-      ` : ''}
+      ${canCacadorEficiente ? `<button onclick="useCacadorEficiente()" class="btn-danger px-2.5 py-1 text-[10px] rounded-sm">🎯 Caçador Eficiente (+1 Estresse): Rerrolar RB</button>` : ''}
+      ${isResFail && hasArchAbility('paranoia') && !r.usedParanoia ? `<button onclick="useParanoia()" class="btn-accent-pv px-2.5 py-1 text-[10px] rounded-sm">👁 Paranoia (+1 Estresse): +1d6</button>` : ''}
+      ${isResFail && hasGenAbility('mente_blindada') ? `<button onclick="useMenteBlindada()" class="btn-accent-pc px-2.5 py-1 text-[10px] rounded-sm">🛡 Mente Blindada (-2 PC): Refazer</button>` : ''}
+      ${isSocialFail && hasArchAbility('roteiro_improvisado') && !r.usedRoteiro ? `<button onclick="useRoteiroImprovisado()" class="btn-accent-pc px-2.5 py-1 text-[10px] rounded-sm">🎭 Roteiro Improvisado (-2 PC): Refazer</button>` : ''}
+      ${r.fearResult && !r.overcameFear && !r.fearResult.surrendered ? `<button onclick="surrenderToFear()" class="btn-accent-fear px-2.5 py-1 text-[10px] rounded-sm">👁 Entregar-se ao Medo (-5 PC, +${r.fearResult.value})</button>` : ''}
       <button onclick="rerollWithWillpower()" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">★ Refazer (1 Vontade)</button>
       ${state.estilo === 'tatico' ? `
         <button onclick="tacticalNudge(1)" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">Tático +1 (-1 PC)</button>
@@ -1929,6 +2196,94 @@ function computeAndRenderRollResult() {
       ` : ''}
     </div>
   `;
+}
+
+// --- Post-Roll Ability Handlers ---
+function useCacadorEficiente() {
+  if (!lastRollResult || lastRollResult.rerolledRB) return;
+  const s = computeRollSummary(lastRollResult);
+  if (!s.rbDieObj) return;
+  const oldVal = s.rbDieObj.value;
+  const newVal = rollDie(s.rbDieObj.sides);
+  s.rbDieObj.value = newVal;
+  lastRollResult.rerolledRB = true;
+  addStress(1, 'Caçador Eficiente');
+  computeAndRenderRollResult();
+  pushRollToHistory();
+  showToast(`🎯 Caçador Eficiente (+1 Estresse): RB rerrolada de ${oldVal} para ${newVal}!`);
+}
+
+function useImprovisoOnDie(dieIdx) {
+  if (!lastRollResult) return;
+  const d = lastRollResult.rolls[dieIdx];
+  if (!d || d.value === 1) return showToast('Improviso não pode ser usado em resultado 1.');
+  if (state.pcCurrent < 2) return showToast('PC insuficiente para Improviso (2 PC).');
+  state.pcCurrent -= 2;
+  const oldVal = d.value;
+  d.value = rollDie(d.sides);
+  if (lastRollResult.fearResult && !lastRollResult.overcameFear) {
+    d.discardedByFear = d.value <= lastRollResult.fearResult.value;
+  }
+  saveAndRender();
+  computeAndRenderRollResult();
+  showToast(`🎲 Improviso (-2 PC): ${d.label} rerrolado de ${oldVal} para ${d.value}!`);
+}
+
+function useLeituraFriaOnDie(dieIdx) {
+  if (!lastRollResult) return;
+  const d = lastRollResult.rolls[dieIdx];
+  if (!d) return;
+  const maxAllowed = d.sides - 1;
+  const input = prompt(`Leitura Fria (Nv 6): Escolha um número entre 2 e ${maxAllowed} para ${d.label} (${d.die}).
+(Não pode ser 1, ${d.sides} nem igualar outro dado >= 6 para gerar crítico.)`);
+  if (input === null) return;
+  const num = parseInt(input, 10);
+  if (isNaN(num) || num <= 1 || num >= d.sides) {
+    return showToast(`Número inválido: precisa estar entre 2 e ${maxAllowed}.`);
+  }
+  const wouldCrit = num >= 6 && lastRollResult.rolls.some((o, i) => i !== dieIdx && !o.discardedByFear && o.value === num);
+  if (wouldCrit) {
+    return showToast('Leitura Fria não pode gerar um Sucesso Crítico!');
+  }
+  if (state.pcCurrent >= 5 && confirm('Gastar 5 PC? (Clique Cancelar para receber +1 Estresse no lugar)')) {
+    state.pcCurrent -= 5;
+  } else {
+    addStress(1, 'Leitura Fria');
+  }
+  d.value = num;
+  lastRollResult.leituraFria = true;
+  saveAndRender();
+  computeAndRenderRollResult();
+  showToast(`❄ Leitura Fria aplicada: ${d.label} ajustado para ${num}.`);
+}
+
+function useParanoia() {
+  if (!lastRollResult || lastRollResult.usedParanoia) return;
+  const add = rollDie(6);
+  lastRollResult.usedParanoia = true;
+  lastRollResult.bonusDiceRoll = add;
+  lastRollResult.bonusDiceLabel = 'Paranoia (1d6)';
+  addStress(1, 'Paranoia');
+  computeAndRenderRollResult();
+  showToast(`👁 Paranoia (+1 Estresse): +${add} (1d6) somado ao resultado!`);
+}
+
+function useMenteBlindada() {
+  if (state.pcCurrent < 2) return showToast('PC insuficiente para Mente Blindada (2 PC).');
+  state.pcCurrent -= 2;
+  saveAndRender();
+  executeDeclinioRoll();
+  showToast('🛡 Mente Blindada (-2 PC): teste de Resiliência refeito!');
+}
+
+function useRoteiroImprovisado() {
+  if (state.pcCurrent < 2) return showToast('PC insuficiente para Roteiro Improvisado (2 PC).');
+  state.pcCurrent -= 2;
+  saveAndRender();
+  executeDeclinioRoll();
+  if (lastRollResult) lastRollResult.usedRoteiro = true;
+  computeAndRenderRollResult();
+  showToast('🎭 Roteiro Improvisado (-2 PC): teste social refeito!');
 }
 
 function surrenderToFear() {
@@ -2018,6 +2373,7 @@ function attackWithWeapon(idx) {
     skillId,
     dt: 7,
     weapon: item,
+    isUnarmed: item.catalogId === 'soco_ingles',
     title: `Ataque com ${item.name} (${item.damage})`
   });
 }
@@ -2032,6 +2388,7 @@ function rollDodge() {
     attr: 'corpo',
     skillId: 'reflexos',
     dt: stats.guarda + 1,
+    isDodge: true,
     title: `Esquiva (Reação) — Substitui Guarda (${stats.guarda}) se for maior`
   });
 }
@@ -2876,10 +3233,12 @@ function startNewCombatRound() {
 }
 
 function openDamageModal() {
+  damageReductionRoll = 0;
   const input = document.getElementById('damage-raw-input');
   const ignoreCb = document.getElementById('damage-ignore-pp');
   if (input) input.value = '4';
   if (ignoreCb) ignoreCb.checked = false;
+  renderDamageAbilities();
   updateDamagePreview();
   const modal = document.getElementById('damage-modal');
   modal.classList.remove('hidden');
@@ -2893,12 +3252,60 @@ function closeDamageModal() {
   modal.classList.remove('flex');
 }
 
+function renderDamageAbilities() {
+  const box = document.getElementById('damage-abilities-box');
+  if (!box) return;
+  if (state.tipo !== 'robusto') {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  const nv10 = state.level >= 10;
+  box.innerHTML = `
+    <div class="font-mono text-[10px] font-black uppercase">🛡 Duro na Queda (Robusto)</div>
+    <div class="flex flex-wrap gap-1.5">
+      <button onclick="useDuroNaQueda('stress')" class="btn-accent-pv px-2 py-1 text-[10px] rounded-sm">+1 Estresse: Reduzir ${nv10 ? '1d6' : '1d6'}</button>
+      ${nv10 ? `<button onclick="useDuroNaQueda('pc')" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">-3 PC (Nv 10): Reduzir 1d10</button>` : ''}
+      ${damageReductionRoll > 0 ? `<span class="font-mono text-[10px] font-black text-emerald-700 dark:text-emerald-400 px-1.5 py-1">Redução rolada: -${damageReductionRoll}</span>` : ''}
+    </div>
+  `;
+}
+
+function useDuroNaQueda(mode) {
+  if (mode === 'pc') {
+    if (state.pcCurrent < 3) return showToast('PC insuficiente (precisa de 3 PC).');
+    state.pcCurrent -= 3;
+    damageReductionRoll = rollDie(10);
+    showToast(`🛡 Duro na Queda (-3 PC): reduziu ${damageReductionRoll} de dano (1d10)!`);
+  } else {
+    damageReductionRoll = rollDie(6);
+    addStress(1, 'Duro na Queda');
+    showToast(`🛡 Duro na Queda (+1 Estresse): reduziu ${damageReductionRoll} de dano (1d6)!`);
+  }
+  saveAndRender();
+  renderDamageAbilities();
+  updateDamagePreview();
+}
+
+function useDuroDeMatar() {
+  if (state.pcCurrent < 5) return showToast('PC insuficiente para Duro de Matar (precisa de 5 PC).');
+  state.pcCurrent -= 5;
+  state.pvCurrent = 1;
+  state.dyingRounds = 0;
+  state.conditions = state.conditions.filter(c => c !== 'morrendo');
+  if (!state.conditions.includes('inconsciente')) state.conditions.push('inconsciente');
+  addStress(2, 'Duro de Matar');
+  saveAndRender();
+  showToast('💀 Duro de Matar (-5 PC, +2 Estresse): permaneceu com 1 PV (Inconsciente)!');
+}
+
 function computeIncomingDamageBreakdown() {
   const stats = getDerivedStats();
   const raw = Math.max(0, parseInt(document.getElementById('damage-raw-input')?.value, 10) || 0);
   const ignorePP = !!document.getElementById('damage-ignore-pp')?.checked;
   const hypoBonus = (state.conditions.includes('hipotermia') && !stats.hasColdGear) ? 1 : 0;
-  const effectiveRaw = raw + hypoBonus;
+  const effectiveRaw = Math.max(0, raw + hypoBonus - damageReductionRoll);
 
   let rem = effectiveRaw;
   let permAbs = 0;
@@ -3818,6 +4225,16 @@ Object.assign(window, {
   toggleHolster,
   toggleSling,
   openRollerModal,
+  activatePreRollAbility,
+  togglePreRollFlag,
+  useCacadorEficiente,
+  useImprovisoOnDie,
+  useLeituraFriaOnDie,
+  useParanoia,
+  useMenteBlindada,
+  useRoteiroImprovisado,
+  useDuroNaQueda,
+  useDuroDeMatar,
   closeRollerModal,
   updateRollerPreview,
   executeDeclinioRoll,
