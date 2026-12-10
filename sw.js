@@ -1,7 +1,11 @@
-const CACHE_NAME = 'declinio-rpg-alfa-v3';
+const CACHE_NAME = 'declinio-rpg-alfa-v4';
 const ASSETS = [
   './',
   './index.html',
+  './style.css',
+  './data.js',
+  './firebase.js',
+  './app.js',
   './manifest.json'
 ];
 
@@ -22,13 +26,26 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  // Ignorar requisições que não sejam GET (ex: escritas POST do Firestore)
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  // Ignorar domínios externos de autenticação, Firestore e APIs do Google
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Network-First para arquivos locais: garante atualizações imediatas com fallback offline
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((response) => {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+    fetch(req)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+        }
         return response;
-      }).catch(() => cached);
-    })
+      })
+      .catch(() => caches.match(req))
   );
 });
