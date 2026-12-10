@@ -82,6 +82,14 @@ let damageReductionRoll = 0;
 let balanceState = { d1: null, d2: null, poolLeft: null, history: [] };
 let lockState = null;
 let hackState = null;
+let soloHackConfig = {
+  mode: '3',
+  dice: [],
+  antiCount: 'auto',
+  antiDie: 'auto',
+  rollAntiEveryTry: false,
+  attemptsOverride: ''
+};
 let skillTrainedOnly = false;
 let wizardState = { open: false, isNew: true, step: 1, archSearch: '', draft: null };
 
@@ -2813,7 +2821,7 @@ function renderLockpickUI() {
             <div class="dossier-box px-1.5 py-1 rounded-sm flex items-center gap-1">
               <span class="font-mono text-[10px] font-bold opacity-75">P${i + 1}</span>
               <select onchange="setSoloLockPinDie(${i}, this.value)" class="dossier-input px-1 py-0.5 text-[11px] font-mono font-bold rounded-sm">
-                ${[4, 6, 8, 10, 12].map(d => `<option value="${d}" ${sides === d ? 'selected' : ''}>d${d}</option>`).join('')}
+                ${[4, 6, 8, 10, 12, 20].map(d => `<option value="${d}" ${sides === d ? 'selected' : ''}>d${d}</option>`).join('')}
               </select>
             </div>
           `).join('')}
@@ -2941,6 +2949,51 @@ function resetLockpick() {
 }
 
 // --- 10.4 HACKING (TECNOLOGIA) & EXPLOSIVOS ---
+function addSoloHackDie() {
+  if (soloHackConfig.dice.length < 5) {
+    soloHackConfig.dice.push(soloHackConfig.dice[soloHackConfig.dice.length - 1] || 6);
+    renderHackingUI();
+  }
+}
+function removeSoloHackDie() {
+  if (soloHackConfig.dice.length > 0) {
+    soloHackConfig.dice.pop();
+    renderHackingUI();
+  }
+}
+function setSoloHackDieAt(idx, val) {
+  soloHackConfig.dice[idx] = parseInt(val, 10) || 6;
+  renderHackingUI();
+}
+function updateSoloHackConfig(field, val) {
+  soloHackConfig[field] = val;
+}
+
+function buildHackKeyFromConfig(mode, keyNum, customDice = [], antiCountChoice = 'auto', antiDieChoice = 'auto') {
+  const keyData = generateHackKey(mode, keyNum);
+  if (customDice && customDice.length >= 2) {
+    keyData.diceSizes = [...customDice];
+    keyData.secret = keyData.diceSizes.map(rollDie);
+  }
+  if (antiCountChoice !== 'auto') {
+    const cnt = parseInt(antiCountChoice, 10) || 0;
+    if (cnt === 0) {
+      keyData.antiDie = 0;
+      keyData.antiValues = [];
+    } else {
+      const sorted = [...keyData.diceSizes].sort((a, b) => b - a);
+      const die = antiDieChoice !== 'auto' ? (parseInt(antiDieChoice, 10) || 8) : (sorted[1] || sorted[0]);
+      keyData.antiDie = die;
+      keyData.antiValues = Array.from({ length: cnt }, () => rollDie(die));
+    }
+  } else if (antiDieChoice !== 'auto' && keyData.antiValues.length > 0) {
+    const die = parseInt(antiDieChoice, 10) || 8;
+    keyData.antiDie = die;
+    keyData.antiValues = keyData.antiValues.map(() => rollDie(die));
+  }
+  return keyData;
+}
+
 function renderHackingUI() {
   const techDie = getSkillDie('tecnologia');
   const explDie = getSkillDie('explosivos');
@@ -2954,34 +3007,75 @@ function renderHackingUI() {
   const ui = document.getElementById('hacking-ui');
   if (!hackState) {
     ui.innerHTML = `
-      <div class="mb-2.5">
-        <label class="block font-mono text-[10px] font-bold uppercase opacity-75 mb-1">Modo / Nível de Segurança</label>
-        <select id="hack-mode-select" class="dossier-input w-full px-2 py-1 text-xs font-mono rounded-sm">
-          <option value="1">Hacking Nível 1 (2 Chaves, d4–d8)</option>
-          <option value="2">Hacking Nível 2 (2 Chaves, d6–d10)</option>
-          <option value="3" selected>Hacking Nível 3 (3 Chaves, Antihacking na 3ª)</option>
-          <option value="4">Hacking Nível 4 (4 Chaves, Antihacking 3ª–4ª)</option>
-          <option value="5">Hacking Nível 5 (5 Chaves, 2 Antihacking 3ª–5ª)</option>
-          <option value="defuse">💣 Desarmar Explosivo (Nível 3, -1 tent./chave)</option>
-          <option value="arm">💣 Armar Explosivo (1 Chave de 4 dados, sem Anti)</option>
+      <div class="space-y-2">
+        <div class="flex items-center justify-between gap-1">
+          <label class="font-mono text-[10px] font-bold uppercase opacity-75">Montagem / Nível de Segurança</label>
+          <div class="flex gap-1">
+            <button onclick="addSoloHackDie()" class="btn-tactical-solid px-1.5 py-0.5 text-[9px] rounded-sm">+Dado</button>
+            <button onclick="removeSoloHackDie()" class="btn-tactical px-1.5 py-0.5 text-[9px] rounded-sm">−Dado</button>
+          </div>
+        </div>
+        <select id="hack-mode-select" onchange="updateSoloHackConfig('mode', this.value)" class="dossier-input w-full px-2 py-1 text-xs font-mono rounded-sm">
+          <option value="1" ${soloHackConfig.mode === '1' ? 'selected' : ''}>Hacking Nível 1 (2 Chaves, d4–d8)</option>
+          <option value="2" ${soloHackConfig.mode === '2' ? 'selected' : ''}>Hacking Nível 2 (2 Chaves, d6–d10)</option>
+          <option value="3" ${soloHackConfig.mode === '3' ? 'selected' : ''}>Hacking Nível 3 (3 Chaves, Antihacking na 3ª)</option>
+          <option value="4" ${soloHackConfig.mode === '4' ? 'selected' : ''}>Hacking Nível 4 (4 Chaves, Antihacking 3ª–4ª)</option>
+          <option value="5" ${soloHackConfig.mode === '5' ? 'selected' : ''}>Hacking Nível 5 (5 Chaves, 2 Antihacking 3ª–5ª)</option>
+          <option value="defuse" ${soloHackConfig.mode === 'defuse' ? 'selected' : ''}>💣 Desarmar Explosivo (Nível 3, -1 tent./chave)</option>
+          <option value="arm" ${soloHackConfig.mode === 'arm' ? 'selected' : ''}>💣 Armar Explosivo (1 Chave de 4 dados, sem Anti)</option>
         </select>
+        ${soloHackConfig.dice.length ? `
+          <div class="flex flex-wrap gap-1">
+            ${soloHackConfig.dice.map((sides, i) => `
+              <select onchange="setSoloHackDieAt(${i}, this.value)" class="dossier-input px-1 py-0.5 text-[10px] font-mono font-bold rounded-sm">
+                ${[4, 6, 8, 10, 12, 20].map(d => `<option value="${d}" ${sides === d ? 'selected' : ''}>d${d}</option>`).join('')}
+              </select>
+            `).join('')}
+          </div>
+        ` : `<div class="text-[10px] opacity-70 font-mono">Dados da Chave: Automático (ou clique +Dado)</div>`}
+        <div class="grid grid-cols-2 gap-1.5">
+          <select id="hack-anti-count" onchange="updateSoloHackConfig('antiCount', this.value)" class="dossier-input px-1.5 py-1 text-[10px] font-mono rounded-sm" title="Quantidade de Dados de Antihacking">
+            <option value="auto" ${soloHackConfig.antiCount === 'auto' ? 'selected' : ''}>Anti: Auto</option>
+            <option value="0" ${soloHackConfig.antiCount === '0' ? 'selected' : ''}>Sem Anti (0)</option>
+            <option value="1" ${soloHackConfig.antiCount === '1' ? 'selected' : ''}>1 Antihacking</option>
+            <option value="2" ${soloHackConfig.antiCount === '2' ? 'selected' : ''}>2 Antihacking</option>
+            <option value="3" ${soloHackConfig.antiCount === '3' ? 'selected' : ''}>3 Antihacking</option>
+          </select>
+          <select id="hack-anti-die" onchange="updateSoloHackConfig('antiDie', this.value)" class="dossier-input px-1.5 py-1 text-[10px] font-mono rounded-sm" title="Dado de Antihacking">
+            <option value="auto" ${soloHackConfig.antiDie === 'auto' ? 'selected' : ''}>Dado Anti: Auto</option>
+            ${[4, 6, 8, 10, 12, 20].map(d => `<option value="${d}" ${String(soloHackConfig.antiDie) === String(d) ? 'selected' : ''}>d${d}</option>`).join('')}
+          </select>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <label class="flex items-center gap-1 text-[10px] font-mono cursor-pointer">
+            <input type="checkbox" id="hack-anti-per-try" ${soloHackConfig.rollAntiEveryTry ? 'checked' : ''} onchange="updateSoloHackConfig('rollAntiEveryTry', this.checked)" class="accent-red-700" />
+            <span>Rolar Anti a cada tent.</span>
+          </label>
+          <input type="number" id="hack-attempts-override" min="1" value="${escapeHTML(String(soloHackConfig.attemptsOverride || ''))}" oninput="updateSoloHackConfig('attemptsOverride', this.value)" placeholder="Tent." class="dossier-input w-16 px-1.5 py-0.5 text-[10px] font-mono rounded-sm" title="Sobrescrever tentativas (vazio = automático da ficha)" />
+        </div>
+        <button onclick="startHacking()" class="btn-tactical-solid w-full py-2 text-xs rounded-sm">💻 Iniciar Sequência</button>
       </div>
-      <button onclick="startHacking()" class="btn-tactical-solid w-full py-2 text-xs rounded-sm">💻 Iniciar Sequência</button>
     `;
     return;
   }
 
   const ended = hackState.won || hackState.locked;
   ui.innerHTML = `
-    <div class="flex items-center justify-between text-[11px] font-mono mb-2">
+    <div class="flex items-center justify-between text-[11px] font-mono mb-2 gap-1 flex-wrap">
       <span>Chave <b>${hackState.currentKey}/${hackState.totalKeys}</b> • Tent.: <b>${hackState.attemptsUsed}/${hackState.maxAttempts}</b>${hackState.antiValues.length ? ` • 🛡 Anti (${hackState.antiValues.length}x d${hackState.antiDie})` : ''}</span>
-      <button onclick="resetHacking()" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">Reset</button>
+      <div class="flex items-center gap-1">
+        ${!ended ? `<button onclick="rollSoloAntihackingSeparately()" class="btn-danger px-2 py-0.5 text-[10px] rounded-sm" title="Rola ou rerrola os dados de Antihacking">🎲 Anti</button>` : ''}
+        <button onclick="resetHacking()" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">Reset</button>
+      </div>
     </div>
-    <div class="font-mono text-[10px] opacity-75 mb-2">Dados desta chave: <b>${hackState.diceSizes.map(d => 'd' + d).join(', ')}</b></div>
+    <div class="font-mono text-[10px] opacity-75 mb-2">Dados desta chave: <b>${hackState.diceSizes.map(d => 'd' + d).join(', ')}</b>${hackState.rollAntiEveryTry ? ' • <i>Anti rerrolado a cada tent.</i>' : ''}</div>
     ${!ended ? `
-      <div class="flex items-center gap-1.5 mb-2 flex-wrap">
+      <div class="flex items-end gap-1.5 mb-2 flex-wrap">
         ${hackState.diceSizes.map((sides, i) => `
-          <input type="number" id="hack-guess-${i}" min="1" max="${sides}" value="${hackState.lastGuess[i] || 1}" class="dossier-input w-12 py-1 text-center font-mono text-sm font-black rounded-sm" title="d${sides}" />
+          <div class="flex flex-col items-center">
+            <span class="font-mono text-[9px] font-bold opacity-75">d${sides}</span>
+            <input type="number" id="hack-guess-${i}" min="1" max="${sides}" value="${hackState.lastGuess[i] || 1}" class="dossier-input w-12 py-1 text-center font-mono text-sm font-black rounded-sm" title="d${sides}" />
+          </div>
         `).join('')}
         <button onclick="submitHackGuess()" class="btn-tactical-solid px-3 py-1.5 text-xs rounded-sm flex-1">Enviar</button>
       </div>
@@ -2993,9 +3087,11 @@ function renderHackingUI() {
       </div>
     `}
     <div class="space-y-1 max-h-32 overflow-y-auto">
-      ${hackState.log.map(entry => entry.antiTriggered
-        ? `<div class="p-1 bg-red-800 text-white font-mono text-[10px] font-bold rounded-sm">⚠ #${entry.num} ANTIHACKING ACIONADO (${entry.hitVal})! Combinação rerrolada!</div>`
-        : `<div class="flex items-center gap-1 font-mono text-[10px] flex-wrap"><span class="opacity-60">#${entry.num}</span>${entry.pins.map(p => `<span class="px-1.5 py-0.5 border rounded-sm font-bold ${p.cls}">${p.val}: ${p.label}</span>`).join('')}</div>`
+      ${hackState.log.map(entry => entry.antiRerolled
+        ? `<div class="p-1 bg-amber-700/20 border border-amber-700 font-mono text-[10px] font-bold rounded-sm">🛡 Antihacking rolado separado (${entry.count}×d${entry.die}).</div>`
+        : entry.antiTriggered
+          ? `<div class="p-1 bg-red-800 text-white font-mono text-[10px] font-bold rounded-sm">⚠ #${entry.num} ANTIHACKING ACIONADO (${entry.hitVal})! Combinação rerrolada!</div>`
+          : `<div class="flex items-center gap-1 font-mono text-[10px] flex-wrap"><span class="opacity-60">#${entry.num}</span>${entry.pins.map(p => `<span class="px-1.5 py-0.5 border rounded-sm font-bold ${p.cls}">${p.val}: ${p.label}</span>`).join('')}</div>`
       ).join('')}
     </div>
   `;
@@ -3030,24 +3126,40 @@ function generateHackKey(mode, keyNum) {
 }
 
 function startHacking() {
-  const mode = document.getElementById('hack-mode-select')?.value || '3';
+  const mode = document.getElementById('hack-mode-select')?.value || soloHackConfig.mode || '3';
+  const antiCountChoice = document.getElementById('hack-anti-count')?.value || soloHackConfig.antiCount || 'auto';
+  const antiDieChoice = document.getElementById('hack-anti-die')?.value || soloHackConfig.antiDie || 'auto';
+  const rollAntiEveryTry = !!(document.getElementById('hack-anti-per-try')?.checked ?? soloHackConfig.rollAntiEveryTry);
+  const maxAttOverride = parseInt(document.getElementById('hack-attempts-override')?.value || soloHackConfig.attemptsOverride, 10);
+
+  soloHackConfig.mode = mode;
+  soloHackConfig.antiCount = antiCountChoice;
+  soloHackConfig.antiDie = antiDieChoice;
+  soloHackConfig.rollAntiEveryTry = rollAntiEveryTry;
+
   const techDie = getSkillDie('tecnologia');
   const explDie = getSkillDie('explosivos');
   const crimeDie = getSkillDie('crime');
   const hasMaoLeve = hasArchAbility('mao_leve');
 
   const totalKeys = mode === 'arm' ? 1 : (mode === 'defuse' ? 3 : HACKING_LEVELS[Number(mode)].keys);
-  const maxAttempts = (mode === 'defuse' || mode === 'arm')
+  const autoAttempts = (mode === 'defuse' || mode === 'arm')
     ? getExplosivesAttempts(hasMaoLeve && dieMax(crimeDie) > dieMax(explDie) ? crimeDie : explDie)
     : getHackingAttempts(techDie);
+  const maxAttempts = maxAttOverride > 0 ? maxAttOverride : autoAttempts;
 
-  const keyData = generateHackKey(mode, 1);
+  const customDice = soloHackConfig.dice.length >= 2 ? [...soloHackConfig.dice] : [];
+  const keyData = buildHackKeyFromConfig(mode, 1, customDice, antiCountChoice, antiDieChoice);
   hackState = {
     mode,
     totalKeys,
     currentKey: 1,
     maxAttempts,
     attemptsUsed: 0,
+    customDice,
+    antiCountChoice,
+    antiDieChoice,
+    rollAntiEveryTry,
     ...keyData,
     lastGuess: Array(keyData.diceSizes.length).fill(1),
     log: [],
@@ -3057,14 +3169,42 @@ function startHacking() {
   renderHackingUI();
 }
 
+function rollSoloAntihackingSeparately() {
+  if (!hackState || hackState.won || hackState.locked) return;
+  const count = (hackState.antiValues && hackState.antiValues.length)
+    ? hackState.antiValues.length
+    : (hackState.antiCountChoice && hackState.antiCountChoice !== 'auto' && parseInt(hackState.antiCountChoice, 10) > 0
+      ? parseInt(hackState.antiCountChoice, 10)
+      : 1);
+  const sorted = [...hackState.diceSizes].sort((a, b) => b - a);
+  const die = hackState.antiDie || (hackState.antiDieChoice && hackState.antiDieChoice !== 'auto' ? parseInt(hackState.antiDieChoice, 10) : (sorted[1] || sorted[0]));
+  hackState.antiDie = die;
+  hackState.antiValues = Array.from({ length: count }, () => rollDie(die));
+  hackState.log.unshift({
+    num: hackState.attemptsUsed,
+    antiRerolled: true,
+    count,
+    die
+  });
+  renderHackingUI();
+  showToast(`🛡 Antihacking rolado (${count}d${die})!`);
+}
+
 function submitHackGuess() {
   if (!hackState || hackState.won || hackState.locked) return;
-  const guess = hackState.diceSizes.map((_, i) => parseInt(document.getElementById(`hack-guess-${i}`)?.value, 10) || 1);
+  const guess = hackState.diceSizes.map((sides, i) => {
+    const v = parseInt(document.getElementById(`hack-guess-${i}`)?.value, 10) || 1;
+    return Math.max(1, Math.min(sides, v));
+  });
   hackState.lastGuess = guess;
   hackState.attemptsUsed++;
 
+  if (hackState.rollAntiEveryTry && hackState.antiValues?.length && hackState.antiDie) {
+    hackState.antiValues = hackState.antiValues.map(() => rollDie(hackState.antiDie));
+  }
+
   // Verifica Antihacking (p. 33)
-  const hitAnti = guess.find(g => hackState.antiValues.includes(g));
+  const hitAnti = guess.find(g => (hackState.antiValues || []).includes(g));
   if (hitAnti !== undefined) {
     hackState.log.unshift({ num: hackState.attemptsUsed, antiTriggered: true, hitVal: hitAnti });
     if (hackState.attemptsUsed >= hackState.maxAttempts) {
@@ -3098,7 +3238,13 @@ function submitHackGuess() {
     } else {
       hackState.currentKey++;
       hackState.attemptsUsed = 0;
-      const nextKey = generateHackKey(hackState.mode, hackState.currentKey);
+      const nextKey = buildHackKeyFromConfig(
+        hackState.mode,
+        hackState.currentKey,
+        hackState.customDice || [],
+        hackState.antiCountChoice || 'auto',
+        hackState.antiDieChoice || 'auto'
+      );
       Object.assign(hackState, nextKey);
       hackState.lastGuess = Array(nextKey.diceSizes.length).fill(1);
       hackState.log = [];
@@ -5687,7 +5833,7 @@ function renderCampaignSceneHTML(isGM) {
               <div class="dossier-box px-1.5 py-0.5 rounded-sm flex items-center gap-1">
                 <span class="font-mono text-[9px] font-bold opacity-75">P${i + 1}</span>
                 <select onchange="setGmLockPinDie(${i}, this.value)" class="dossier-input px-1 py-0.5 text-[10px] font-mono font-bold rounded-sm">
-                  ${[4, 6, 8, 10, 12].map(d => `<option value="${d}" ${sides === d ? 'selected' : ''}>d${d}</option>`).join('')}
+                  ${[4, 6, 8, 10, 12, 20].map(d => `<option value="${d}" ${sides === d ? 'selected' : ''}>d${d}</option>`).join('')}
                 </select>
               </div>
             `).join('')}
@@ -6563,6 +6709,11 @@ Object.assign(window, {
   startLockpick,
   submitLockGuess,
   resetLockpick,
+  addSoloHackDie,
+  removeSoloHackDie,
+  setSoloHackDieAt,
+  updateSoloHackConfig,
+  rollSoloAntihackingSeparately,
   startHacking,
   submitHackGuess,
   resetHacking,
