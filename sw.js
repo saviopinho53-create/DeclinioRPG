@@ -1,4 +1,4 @@
-const CACHE_NAME = 'declinio-rpg-beta11-paranormalsup-v2';
+const CACHE_NAME = 'declinio-rpg-beta11-paranormalsup-v3';
 const ASSETS = [
   './',
   './index.html',
