@@ -1,0 +1,3269 @@
+// =============================================================================
+// DECLÍNIO: RPG (ALFA 0.1) — LÓGICA DA APLICAÇÃO, REGRAS, ROLADOR E SUBSISTEMAS
+// =============================================================================
+import {
+  DICE_STEPS,
+  TIPOS,
+  ESTILOS,
+  ARQUETIPOS,
+  GENERAL_ABILITIES,
+  SKILLS_DATA,
+  CONDITIONS_DATA,
+  TEMP_STRESS_TABLE,
+  PERM_STRESS_TABLE,
+  LOCK_DURABILITIES,
+  HACKING_LEVELS,
+  CATALOG_ITEMS
+} from './data.js';
+import { initFirebaseAuth } from './firebase.js';
+
+// =============================================================================
+// 1. PERSISTENCE & APPLICATION STATE
+// =============================================================================
+const LIBRARY_KEY = 'declinio_rpg_library_v1';
+const PREFS_KEY = 'declinio_rpg_prefs_v1';
+const DELETED_KEY = 'declinio_rpg_deleted_v1';
+
+let library = [];
+let deletedIds = [];
+let activeCharId = null;
+let state = null;
+let currentView = 'library';
+let currentPage = 1;
+let darkMode = false;
+let playMode = false;
+let currentCatalogCategory = 'all';
+let deferredInstallPrompt = null;
+let pendingDeleteId = null;
+let currentPickerContext = null;
+
+// Cloud state
+let currentUser = null;
+let cloudAPI = null;
+let cloudSyncStatusText = 'Local';
+
+// Ephemeral Roller & Scene Subsystem State
+let rollHistory = [];
+let lastRollResult = null;
+let rollerWeaponContext = null;
+
+let balanceState = { d1: null, d2: null, poolLeft: null, history: [] };
+let lockState = null;
+let hackState = null;
+
+// =============================================================================
+// 2. SURVIVOR FACTORY & EXAMPLE (RICARDO GOMES)
+// =============================================================================
+function createBlankSurvivor(customName = '') {
+  const now = Date.now();
+  return {
+    id: 'surv_' + now + '_' + Math.random().toString(36).slice(2, 7),
+    updatedAt: new Date(now).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }),
+    updatedTimestamp: now,
+    name: customName,
+    concept: '',
+    level: 1,
+    tipo: '',
+    estilo: '',
+    arquetipo: '',
+    freeMode: false,
+    baseAttributes: { corpo: 'd8', intelecto: 'd6', alma: 'd8' },
+    attrDeltas: { corpo: 0, intelecto: 0, alma: 0 },
+    pvCurrent: 12,
+    pcCurrent: 10,
+    stress: 0,
+    willpower: 0,
+    fearDie: '',
+    tempStressEffect: '',
+    cover: 'none',
+    reactionUsed: false,
+    dyingRounds: 0,
+    dyingExcess: 0,
+    stealthCoords: [],
+    tipoSkillChoices: { d6: [], d8: [], d10: [] },
+    skillDeltas: {},
+    archAbilities: { lv1: '', lv3: '', lv7: '', lv11: '' },
+    genAbilities: { lv2: '', lv4: '', lv5: '', lv8: '', lv9: '', lv12: '' },
+    conditions: [],
+    permanentStress: ['', '', '', ''],
+    permanentStressTargets: ['', '', '', ''],
+    inventory: []
+  };
+}
+
+function hydrateSurvivor(raw) {
+  const blank = createBlankSurvivor();
+  const merged = { ...blank, ...raw };
+  merged.baseAttributes = { ...blank.baseAttributes, ...(raw.baseAttributes || {}) };
+  merged.attrDeltas = { ...blank.attrDeltas, ...(raw.attrDeltas || {}) };
+  merged.tipoSkillChoices = {
+    d6: [...(raw.tipoSkillChoices?.d6 || [])],
+    d8: [...(raw.tipoSkillChoices?.d8 || [])],
+    d10: [...(raw.tipoSkillChoices?.d10 || [])]
+  };
+  merged.archAbilities = { ...blank.archAbilities, ...(raw.archAbilities || {}) };
+  merged.genAbilities = { ...blank.genAbilities, ...(raw.genAbilities || {}) };
+  merged.skillDeltas = { ...(raw.skillDeltas || {}) };
+  merged.conditions = Array.isArray(raw.conditions) ? [...raw.conditions] : [];
+  merged.permanentStress = Array.isArray(raw.permanentStress) ? [...raw.permanentStress, '', '', '', ''].slice(0, 4) : ['', '', '', ''];
+  merged.permanentStressTargets = Array.isArray(raw.permanentStressTargets) ? [...raw.permanentStressTargets, '', '', '', ''].slice(0, 4) : ['', '', '', ''];
+  merged.inventory = Array.isArray(raw.inventory) ? raw.inventory : [];
+  merged.stealthCoords = Array.isArray(raw.stealthCoords) ? raw.stealthCoords : [];
+  return merged;
+}
+
+function buildRicardoCharacter() {
+  const c = createBlankSurvivor('Ricardo Gomes');
+  c.concept = 'Policial do interior de Minas Gerais, líder natural que sempre toma a iniciativa e protege o grupo sob pressão.';
+  c.level = 1;
+  c.tipo = 'inspirador';
+  c.estilo = 'pratico';
+  c.arquetipo = 'policial';
+  c.baseAttributes = { corpo: 'd8', intelecto: 'd6', alma: 'd8' };
+  c.pvCurrent = 14;
+  c.pcCurrent = 15;
+  c.willpower = 1;
+  c.tipoSkillChoices = { d6: ['atletismo', 'investigacao'], d8: ['persuasao', 'percepcao'], d10: [] };
+  c.archAbilities.lv1 = 'voz_comando';
+  c.inventory = [
+    {
+      uid: 'ric_1', catalogId: 'revolver', cat: 'ranged', name: 'Revólver',
+      damage: 'RB + 4', slots: 1, qty: 1, range: 'Curto (9m)', cap: 6, currentAmmo: 6,
+      ammoType: 'municao_leve', weightClass: 'light', reliable: true, inHolster: true,
+      props: ['Leve', 'Confiável (Nunca trava)'], desc: 'Arma de tambor (.38). Nunca trava em caso de Falha Crítica.'
+    },
+    {
+      uid: 'ric_2', catalogId: 'coldre_tatico', cat: 'supplies', name: 'Coldre ou Bainha Tática',
+      slots: 0, qty: 1, isHolster: true, props: ['0 Slots', 'Equipa 1 Arma Leve sem custo de slot'],
+      desc: 'Permite equipar 1 arma Leve diretamente na cintura/ombro.'
+    },
+    {
+      uid: 'ric_3', catalogId: 'municao_leve', cat: 'supplies', name: 'Munições Leves',
+      slots: 1, qty: 18, stackable: true, stackSize: 10, ammoKey: 'municao_leve',
+      props: ['1 Slot / 10 un.'], desc: 'Cartuchos de calibres menores.'
+    },
+    {
+      uid: 'ric_4', catalogId: 'colete_policial', cat: 'armor', name: 'Colete Policial',
+      slots: 2, qty: 1, guardaBonus: 0, ppTempMax: 4, ppTempCurrent: 4, equipped: true,
+      props: ['4 PP Temporários', 'Blindagem Absorvente'], desc: 'Absorve até 4 pontos de dano sofridos.'
+    },
+    {
+      uid: 'ric_5', catalogId: 'lanterna_tatica', cat: 'supplies', name: 'Lanterna Tática',
+      slots: 1, qty: 1, hasToggle: true, toggleOn: false, toggleLabels: ['Apagada', 'Acesa (15m)'],
+      props: ['1 Slot', 'Cone 15m / 12h'], desc: 'Ilumina cone de até 15m.'
+    },
+    {
+      uid: 'ric_6', catalogId: 'racao_comida', cat: 'supplies', name: 'Ração de Comida',
+      slots: 1, qty: 3, stackable: true, stackSize: 10, isFood: true,
+      props: ['1 Slot / 10 un.'], desc: 'Supre 1 dia de alimentação.'
+    },
+    {
+      uid: 'ric_7', catalogId: 'agua_potavel', cat: 'supplies', name: 'Água Potável',
+      slots: 1, qty: 3, stackable: true, stackSize: 10, isWater: true,
+      props: ['1 Slot / 10 un.'], desc: 'Supre 1 dia de hidratação.'
+    }
+  ];
+  return c;
+}
+
+function loadLibrary() {
+  try {
+    const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    darkMode = !!prefs.darkMode;
+    playMode = !!prefs.playMode;
+    deletedIds = JSON.parse(localStorage.getItem(DELETED_KEY) || '[]');
+
+    const rawLib = localStorage.getItem(LIBRARY_KEY);
+    if (rawLib) {
+      library = JSON.parse(rawLib).map(hydrateSurvivor);
+    } else {
+      const legacyRaw = localStorage.getItem('declinio_rpg_sheet_v1');
+      if (legacyRaw) {
+        const legacyChar = hydrateSurvivor(JSON.parse(legacyRaw));
+        library = [legacyChar];
+      } else {
+        library = [buildRicardoCharacter()];
+      }
+      saveLibrary();
+    }
+  } catch (e) {
+    console.error('Erro ao carregar biblioteca:', e);
+    library = [buildRicardoCharacter()];
+  }
+}
+
+function saveLibrary() {
+  try {
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ darkMode, playMode }));
+    localStorage.setItem(DELETED_KEY, JSON.stringify(deletedIds));
+  } catch (e) {
+    console.error('Erro ao salvar biblioteca:', e);
+  }
+}
+
+function syncActiveCharacterToLibrary() {
+  if (!state || !activeCharId) return;
+  state.updatedAt = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  state.updatedTimestamp = Date.now();
+  const idx = library.findIndex(c => c.id === activeCharId);
+  if (idx !== -1) {
+    library[idx] = state;
+  } else {
+    library.unshift(state);
+  }
+  saveLibrary();
+
+  if (currentUser && cloudAPI) {
+    cloudAPI.saveSurvivor(currentUser.uid, state);
+  }
+}
+
+// =============================================================================
+// 3. RULES ENGINE & DERIVED STATS (CORRIGIDO CONFORME LIVRO ALFA 0.1)
+// =============================================================================
+function stepUp(die, steps = 1) {
+  let idx = DICE_STEPS.indexOf(die);
+  if (idx === -1) idx = 0;
+  idx = Math.max(0, Math.min(DICE_STEPS.length - 1, idx + steps));
+  return DICE_STEPS[idx];
+}
+
+function dieMax(die) {
+  return parseInt(String(die).replace('d', ''), 10) || 4;
+}
+
+function countTraumaPrefix(prefix, charObj = state) {
+  return (charObj.permanentStress || []).filter(s => s && s.trim().startsWith(prefix)).length;
+}
+
+function hasArchAbility(id, charObj = state) {
+  return getSelectedArchAbilities(charObj).some(a => a.id === id);
+}
+
+function hasGenAbility(id, charObj = state) {
+  return getSelectedGenAbilities(charObj).some(g => g.id === id);
+}
+
+function getArchAbilityAcquisitionLevel(abilityId, charObj = state) {
+  const milestoneLevels = { lv1: 1, lv3: 3, lv7: 7, lv11: 11 };
+  for (const [key, reqLv] of Object.entries(milestoneLevels)) {
+    if (charObj.level >= reqLv && charObj.archAbilities && charObj.archAbilities[key] === abilityId) {
+      return reqLv;
+    }
+  }
+  return null;
+}
+
+function getSelectedArchAbilities(charObj = state) {
+  const arch = ARQUETIPOS[charObj.arquetipo];
+  if (!arch) return [];
+  const unlockedMilestones = ['lv1'];
+  if (charObj.level >= 3) unlockedMilestones.push('lv3');
+  if (charObj.level >= 7) unlockedMilestones.push('lv7');
+  if (charObj.level >= 11) unlockedMilestones.push('lv11');
+
+  return unlockedMilestones
+    .map(m => charObj.archAbilities[m])
+    .filter(Boolean)
+    .map(id => arch.abilities.find(a => a.id === id))
+    .filter(Boolean);
+}
+
+function getSelectedGenAbilities(charObj = state) {
+  const milestones = ['lv2', 'lv4', 'lv5', 'lv8', 'lv9', 'lv12'];
+  const reqLevels = { lv2: 2, lv4: 4, lv5: 5, lv8: 8, lv9: 9, lv12: 12 };
+  return milestones
+    .filter(m => charObj.level >= reqLevels[m] && charObj.genAbilities[m])
+    .map(m => GENERAL_ABILITIES.find(g => g.id === charObj.genAbilities[m]))
+    .filter(Boolean);
+}
+
+function getFinalAttributes(charObj = state) {
+  const attrs = { ...charObj.baseAttributes };
+  const tipoObj = TIPOS[charObj.tipo];
+  if (!charObj.freeMode && tipoObj && tipoObj.attrBonus) {
+    attrs[tipoObj.attrBonus] = stepUp(attrs[tipoObj.attrBonus], 1);
+  }
+  ['corpo', 'intelecto', 'alma'].forEach(k => {
+    if (charObj.attrDeltas && charObj.attrDeltas[k]) {
+      attrs[k] = stepUp(attrs[k], charObj.attrDeltas[k]);
+    }
+  });
+
+  // Sequela Permanente #4 (-1 passo em atributo escolhido)
+  const perms = charObj.permanentStress || [];
+  const targets = charObj.permanentStressTargets || [];
+  perms.forEach((pText, idx) => {
+    if (pText && pText.trim().startsWith('4.') && targets[idx] && attrs[targets[idx]]) {
+      attrs[targets[idx]] = stepUp(attrs[targets[idx]], -1);
+    }
+  });
+
+  // Fome (-1 passo CORPO) & Sede (-1 passo INTELECTO) conforme p. 39
+  const conds = charObj.conditions || [];
+  if (conds.includes('fome')) {
+    attrs.corpo = stepUp(attrs.corpo, -1);
+  }
+  if (conds.includes('sede')) {
+    attrs.intelecto = stepUp(attrs.intelecto, -1);
+  }
+
+  return attrs;
+}
+
+function getSkillDie(skillId, charObj = state) {
+  let baseStep = 0; // d4
+  const arch = ARQUETIPOS[charObj.arquetipo];
+  if (arch && arch.skills[skillId]) {
+    baseStep = DICE_STEPS.indexOf(arch.skills[skillId]);
+  }
+
+  if (charObj.tipoSkillChoices.d6.includes(skillId)) baseStep = Math.max(baseStep, 1);
+  if (charObj.tipoSkillChoices.d8.includes(skillId)) baseStep = Math.max(baseStep, 2);
+  if (charObj.tipoSkillChoices.d10.includes(skillId)) baseStep = Math.max(baseStep, 3);
+
+  const delta = charObj.skillDeltas[skillId] || 0;
+  let finalIdx = Math.max(0, Math.min(DICE_STEPS.length - 1, baseStep + delta));
+
+  // Sequela Permanente #5 (-1 passo em perícia treinada)
+  const perms = charObj.permanentStress || [];
+  const targets = charObj.permanentStressTargets || [];
+  perms.forEach((pText, idx) => {
+    if (pText && pText.trim().startsWith('5.') && targets[idx] === skillId) {
+      finalIdx = Math.max(0, finalIdx - 1);
+    }
+  });
+
+  // Proteção Pesada (-1 passo Furtividade e Atletismo)
+  const heavyArmorEquipped = (charObj.inventory || []).some(i => i.catalogId === 'protecao_pesada' && i.equipped);
+  if (heavyArmorEquipped && (skillId === 'furtividade' || skillId === 'atletismo')) {
+    finalIdx = Math.max(0, finalIdx - 1);
+  }
+
+  return DICE_STEPS[finalIdx];
+}
+
+// Fórmulas corrigidas conforme pp. 31–34 do livro ALFA 0.1
+function getLockpickAttempts(crimeDie) {
+  // d4=1, d6=2, d8=3, d10=4, d12=5
+  return DICE_STEPS.indexOf(crimeDie) + 1;
+}
+
+function getHackingAttempts(techDie) {
+  // d4=2, d6=4, d8=6, d10=8, d12=10
+  return Math.max(2, dieMax(techDie) - 2);
+}
+
+function getExplosivesAttempts(explDie) {
+  // Equivale a Tecnologia - 1 tentativa por chave (mín. 1): d4=1, d6=3, d8=5, d10=7, d12=9
+  return Math.max(1, getHackingAttempts(explDie) - 1);
+}
+
+function getBalanceDiceCount(athDie) {
+  // Metade do valor máximo de Atletismo: d4=2, d6=3, d8=4, d10=5, d12=6
+  return Math.floor(dieMax(athDie) / 2);
+}
+
+function getDerivedStats(charObj = state) {
+  const attrs = getFinalAttributes(charObj);
+  const tipoObj = TIPOS[charObj.tipo];
+  const maxCorpo = dieMax(attrs.corpo);
+  const maxAlma = dieMax(attrs.alma);
+
+  // PV Max (conta múltiplas sequelas #1)
+  let pvMax = maxCorpo + (tipoObj ? tipoObj.pvBase : 4);
+  if (tipoObj) {
+    if (charObj.level >= 4) pvMax += tipoObj.pvStep;
+    if (charObj.level >= 8) pvMax += tipoObj.pvStep;
+    if (charObj.level >= 12) pvMax += tipoObj.pvStep;
+    if (charObj.level >= 10 && tipoObj.id === 'robusto') pvMax += 1;
+  }
+
+  const fwMilestoneLevel = getArchAbilityAcquisitionLevel('forca_vontade', charObj);
+  if (fwMilestoneLevel !== null) {
+    pvMax += charObj.level >= fwMilestoneLevel + 1 ? 4 : 2;
+  }
+
+  if (hasGenAbility('casca_grossa', charObj)) pvMax += 3;
+  pvMax -= countTraumaPrefix('1.', charObj) * 2;
+  pvMax = Math.max(1, pvMax);
+
+  // PC Max (conta múltiplas sequelas #2)
+  let pcMax = maxAlma + (tipoObj ? tipoObj.pcBase : 3);
+  if (tipoObj) {
+    if (charObj.level >= 4) pcMax += tipoObj.pcStep;
+    if (charObj.level >= 8) pcMax += tipoObj.pcStep;
+    if (charObj.level >= 12) pcMax += tipoObj.pcStep;
+  }
+
+  if (fwMilestoneLevel !== null) {
+    pcMax += charObj.level >= fwMilestoneLevel + 1 ? 4 : 2;
+  }
+
+  pcMax -= countTraumaPrefix('2.', charObj) * 2;
+  pcMax = Math.max(1, pcMax);
+
+  // Guarda & PP
+  let guarda = 7;
+  let guardaNotes = ['Base 7'];
+  let ppPerm = 0;
+  let ppTemp = 0;
+
+  const inv = charObj.inventory || [];
+  const hasColdGear = inv.some(i => i.catalogId === 'roupa_frio' && i.equipped);
+
+  inv.forEach(item => {
+    if (item.equipped) {
+      if (item.guardaBonus) {
+        guarda += item.guardaBonus;
+        guardaNotes.push(`+${item.guardaBonus} ${item.name}`);
+      }
+      if (item.ppPerm) ppPerm += item.ppPerm;
+      if (item.ppTempCurrent) ppTemp += item.ppTempCurrent;
+    }
+  });
+
+  // Cobertura Parcial (+2, ou +3 se Soldado com Atirador de Trincheira)
+  if (charObj.cover === 'partial') {
+    const coverBonus = hasArchAbility('atirador_trincheira', charObj) ? 3 : 2;
+    guarda += coverBonus;
+    guardaNotes.push(`+${coverBonus} Cob. Parcial`);
+  }
+
+  (charObj.conditions || []).forEach(cId => {
+    if (cId === 'hipotermia' && hasColdGear) return; // Roupa de Frio neutraliza Frio/Hipotermia
+    const cObj = CONDITIONS_DATA.find(c => c.id === cId);
+    if (cObj && cObj.guardaMod) {
+      guarda += cObj.guardaMod;
+      guardaNotes.push(`${cObj.guardaMod} ${cObj.name}`);
+    }
+  });
+
+  const slotsInfo = calculateSlots(charObj);
+
+  let speed = hasArchAbility('passos_largos', charObj) ? 12 : 9;
+  const isOverloaded = slotsInfo.used > slotsInfo.max;
+  const hasZeroSpeedCond = (charObj.conditions || []).some(cId => {
+    const cObj = CONDITIONS_DATA.find(c => c.id === cId);
+    return cObj && cObj.speedZero;
+  });
+  const hasHalfSpeedCond = (charObj.conditions || []).some(cId => {
+    if (cId === 'hipotermia' && hasColdGear) return false;
+    const cObj = CONDITIONS_DATA.find(c => c.id === cId);
+    return cObj && cObj.halfSpeed;
+  });
+
+  if (isOverloaded || hasZeroSpeedCond) {
+    speed = 0;
+  } else if (hasHalfSpeedCond) {
+    speed = Math.floor(speed / 2);
+  }
+
+  // Limite máximo de Vontade (conta múltiplas sequelas #3)
+  const maxWill = Math.max(0, 3 - countTraumaPrefix('3.', charObj));
+
+  return {
+    attrs,
+    pvMax,
+    pcMax,
+    guarda,
+    guardaNotes: guardaNotes.join(' | '),
+    ppPerm,
+    ppTemp,
+    speed,
+    slotsInfo,
+    maxWill,
+    hasColdGear
+  };
+}
+
+// Aljava & Bolsa de Pedras corrigidas: 50 projéteis cabem DENTRO do 1 slot do estojo!
+function calculateSlots(charObj = state) {
+  let max = 20;
+  if (hasGenAbility('mochileiro', charObj)) max += 4;
+  const inv = charObj.inventory || [];
+  if (inv.some(i => i.catalogId === 'mochila_tatica')) max += 2;
+
+  const hasQuiver = inv.some(i => i.catalogId === 'aljava');
+  const hasStonePouch = inv.some(i => i.catalogId === 'bolsa_pedras');
+  let quiverFreeRemaining = hasQuiver ? 50 : 0;
+  let pouchFreeRemaining = hasStonePouch ? 50 : 0;
+
+  let used = 0;
+  inv.forEach(item => {
+    if (item.inHolster) return;
+    if (item.stackable) {
+      let qty = item.qty || 1;
+      const stackSize = item.stackSize || 10;
+      if (item.ammoKey === 'flechas' && quiverFreeRemaining > 0) {
+        const stored = Math.min(qty, quiverFreeRemaining);
+        qty -= stored;
+        quiverFreeRemaining -= stored;
+      }
+      if (item.ammoKey === 'pedras' && pouchFreeRemaining > 0) {
+        const stored = Math.min(qty, pouchFreeRemaining);
+        qty -= stored;
+        pouchFreeRemaining -= stored;
+      }
+      if (qty > 0) {
+        used += Math.ceil(qty / stackSize);
+      }
+    } else {
+      let itemSlots = (item.slots || 0) * (item.qty || 1);
+      if (item.inSling && itemSlots > 0) itemSlots = Math.max(0, itemSlots - 1);
+      used += itemSlots;
+    }
+  });
+
+  return { used, max };
+}
+
+// =============================================================================
+// 4. INITIALIZATION, CLOUD & PWA
+// =============================================================================
+function init() {
+  loadLibrary();
+  applyTheme();
+  applyPlayMode();
+  populateArquetiposSelect();
+  populateRollerSkillsSelect();
+  renderView();
+  registerPWA();
+
+  cloudAPI = initFirebaseAuth({
+    onUserChange: async (user, api) => {
+      currentUser = user || null;
+      updateCloudAuthUI(user);
+      if (user) {
+        library = await api.pullAll(user.uid, library, deletedIds, true);
+        library = library.map(hydrateSurvivor);
+        saveLibrary();
+        refreshCurrentView();
+        api.startRealtimeSync(user.uid);
+      } else {
+        api.stopRealtimeSync();
+      }
+    },
+    onStatusChange: (text) => {
+      cloudSyncStatusText = text;
+      const badge = document.getElementById('cloud-sync-badge');
+      const indicator = document.getElementById('sheet-cloud-indicator');
+      if (badge) badge.textContent = text;
+      if (indicator) indicator.textContent = text;
+    },
+    onCloudSnapshot: (cloudDocs, hasPendingWrites) => {
+      if (hasPendingWrites) return;
+      const deletedSet = new Set(deletedIds);
+      const localMap = new Map(library.map(c => [c.id, c]));
+      let changed = false;
+
+      cloudDocs.forEach(docData => {
+        if (deletedSet.has(docData.id)) return;
+        const local = localMap.get(docData.id);
+        if (!local || (docData.updatedTimestamp || 0) > (local.updatedTimestamp || 0)) {
+          localMap.set(docData.id, hydrateSurvivor(docData));
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        library = Array.from(localMap.values()).sort((a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0));
+        saveLibrary();
+        if (activeCharId && localMap.has(activeCharId)) {
+          state = localMap.get(activeCharId);
+        }
+        refreshCurrentView();
+      }
+    },
+    onToast: showToast
+  });
+}
+
+function registerPWA() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(err => console.warn('SW register:', err));
+  }
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    const btn = document.getElementById('pwa-install-btn');
+    if (btn) btn.classList.remove('hidden');
+  });
+}
+
+async function triggerPWAInstall() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  const btn = document.getElementById('pwa-install-btn');
+  if (btn) btn.classList.add('hidden');
+}
+
+function populateArquetiposSelect() {
+  const select = document.getElementById('select-arquetipo');
+  if (!select) return;
+  select.innerHTML = '<option value="">-- Selecione --</option>';
+  Object.values(ARQUETIPOS)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .forEach(a => {
+      const opt = document.createElement('option');
+      opt.value = a.id;
+      opt.textContent = a.name;
+      select.appendChild(opt);
+    });
+}
+
+function populateRollerSkillsSelect() {
+  const select = document.getElementById('roller-skill');
+  if (!select) return;
+  select.innerHTML = '<option value="">-- Sem Perícia (só Atributo) --</option>';
+  SKILLS_DATA.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = `${s.name} (${s.cat})`;
+    select.appendChild(opt);
+  });
+}
+
+function applyTheme() {
+  document.body.classList.toggle('dark-mode', darkMode);
+  document.documentElement.classList.toggle('dark', darkMode);
+  const label = darkMode ? '☀ Claro' : '🌙 Escuro';
+  const libBtn = document.getElementById('theme-btn-lib');
+  const sheetBtn = document.getElementById('theme-btn-sheet');
+  if (libBtn) libBtn.textContent = label;
+  if (sheetBtn) sheetBtn.textContent = darkMode ? '☀' : '🌙';
+}
+
+function toggleTheme() {
+  darkMode = !darkMode;
+  applyTheme();
+  saveLibrary();
+}
+
+function applyPlayMode() {
+  document.body.classList.toggle('play-mode', playMode);
+  const btn = document.getElementById('play-mode-btn');
+  if (btn) {
+    btn.textContent = playMode ? '🎮 Modo Jogo' : '✏ Modo Edição';
+    btn.className = playMode
+      ? 'btn-tactical-solid px-3 py-1.5 text-xs rounded-sm'
+      : 'btn-tactical px-3 py-1.5 text-xs rounded-sm';
+  }
+  const playBanner = document.getElementById('play-identity-banner');
+  if (playBanner) playBanner.classList.toggle('hidden', !playMode);
+}
+
+function togglePlayMode() {
+  playMode = !playMode;
+  applyPlayMode();
+  saveLibrary();
+  if (currentView === 'sheet') renderSheet();
+  showToast(playMode ? 'Modo Jogo ativado: campos estruturais travados.' : 'Modo Edição ativado.');
+}
+
+function refreshCurrentView() {
+  if (currentView === 'library') renderLibrary();
+  else renderSheet();
+}
+
+// =============================================================================
+// 5. LIBRARY VIEW
+// =============================================================================
+function renderView() {
+  const libEl = document.getElementById('library-view');
+  const sheetEl = document.getElementById('sheet-view');
+  if (currentView === 'library') {
+    libEl.classList.remove('hidden');
+    sheetEl.classList.add('hidden');
+    renderLibrary();
+  } else {
+    libEl.classList.add('hidden');
+    sheetEl.classList.remove('hidden');
+    renderSheet();
+  }
+}
+
+function renderLibrary() {
+  const grid = document.getElementById('library-grid');
+  const emptyEl = document.getElementById('library-empty');
+  const countText = document.getElementById('library-count-text');
+  const query = (document.getElementById('library-search')?.value || '').trim().toLowerCase();
+
+  countText.textContent = `${library.length} sobrevivente${library.length === 1 ? '' : 's'} salvo${library.length === 1 ? '' : 's'}`;
+
+  const filtered = library.filter(c => {
+    if (!query) return true;
+    const tipoName = TIPOS[c.tipo]?.name || '';
+    const estiloName = ESTILOS[c.estilo]?.name || '';
+    const archName = ARQUETIPOS[c.arquetipo]?.name || '';
+    const haystack = `${c.name} ${c.concept} ${tipoName} ${estiloName} ${archName}`.toLowerCase();
+    return haystack.includes(query);
+  });
+
+  if (filtered.length === 0) {
+    grid.innerHTML = '';
+    emptyEl.classList.remove('hidden');
+    return;
+  }
+
+  emptyEl.classList.add('hidden');
+  grid.innerHTML = filtered.map(c => {
+    const stats = getDerivedStats(c);
+    const tipoName = TIPOS[c.tipo]?.name || 'Sem Tipo';
+    const estiloName = ESTILOS[c.estilo]?.name || 'Sem Estilo';
+    const archName = ARQUETIPOS[c.arquetipo]?.name || 'Sem Arquétipo';
+    const traumaCount = (c.permanentStress || []).filter(s => s && s.trim() !== '').length;
+
+    return `
+      <div class="dossier-card p-4 rounded-sm flex flex-col justify-between gap-3">
+        <div>
+          <div class="flex items-start justify-between gap-2 mb-1.5">
+            <div class="min-w-0">
+              <h3 class="font-mono text-base font-black uppercase truncate">${escapeHTML(c.name || 'SOBREVIVENTE SEM NOME')}</h3>
+              <p class="font-mono text-[11px] font-bold opacity-80">${tipoName} • ${estiloName} • ${archName}</p>
+            </div>
+            <span class="font-mono text-xs font-black px-2 py-0.5 bg-black text-white dark:bg-white dark:text-black shrink-0">NV. ${c.level}</span>
+          </div>
+          ${c.concept ? `<p class="text-xs opacity-75 line-clamp-2 italic mb-2">"${escapeHTML(c.concept)}"</p>` : ''}
+
+          <div class="grid grid-cols-4 gap-1.5 text-center font-mono text-[11px]">
+            <div class="dossier-box p-1.5 rounded-sm">
+              <span class="block text-[9px] opacity-70">PV</span>
+              <span class="font-black text-red-700 dark:text-red-400">${c.pvCurrent}/${stats.pvMax}</span>
+            </div>
+            <div class="dossier-box p-1.5 rounded-sm">
+              <span class="block text-[9px] opacity-70">PC</span>
+              <span class="font-black text-amber-700 dark:text-amber-400">${c.pcCurrent}/${stats.pcMax}</span>
+            </div>
+            <div class="dossier-box p-1.5 rounded-sm">
+              <span class="block text-[9px] opacity-70">ESTRESSE</span>
+              <span class="font-black">${c.stress}/6</span>
+            </div>
+            <div class="dossier-box p-1.5 rounded-sm">
+              <span class="block text-[9px] opacity-70">GUARDA</span>
+              <span class="font-black">${stats.guarda}</span>
+            </div>
+          </div>
+
+          <div class="mt-2 flex items-center justify-between text-[10px] font-mono opacity-70">
+            <span>Slots: ${stats.slotsInfo.used}/${stats.slotsInfo.max} | Traumas: ${traumaCount}/4</span>
+            <span>Atualizado: ${c.updatedAt || '--'}</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-1.5 pt-2.5 border-t border-current">
+          <button onclick="openCharacterFromLibrary('${c.id}')" class="btn-tactical-solid px-3.5 py-1.5 text-xs rounded-sm flex-1">
+            Abrir Ficha
+          </button>
+          <button onclick="duplicateCharacterInLibrary('${c.id}')" class="btn-tactical px-2.5 py-1.5 text-[11px] rounded-sm" title="Duplicar">❐</button>
+          <button onclick="exportSingleFromLibrary('${c.id}')" class="btn-tactical px-2.5 py-1.5 text-[11px] rounded-sm" title="Exportar JSON">💾</button>
+          <button onclick="askDeleteCharacter('${c.id}')" class="btn-tactical px-2.5 py-1.5 text-[11px] rounded-sm text-red-700 dark:text-red-400" title="Excluir">🗑</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function createNewCharacterInLibrary() {
+  const fresh = createBlankSurvivor('');
+  library.unshift(fresh);
+  saveLibrary();
+  if (currentUser && cloudAPI) cloudAPI.saveSurvivorImmediate(currentUser.uid, fresh);
+  openCharacterFromLibrary(fresh.id);
+  showToast('Novo sobrevivente criado!');
+}
+
+function createRicardoInLibrary() {
+  const ric = buildRicardoCharacter();
+  library.unshift(ric);
+  saveLibrary();
+  if (currentUser && cloudAPI) cloudAPI.saveSurvivorImmediate(currentUser.uid, ric);
+  renderLibrary();
+  showToast('Ricardo Gomes (exemplo do livro) adicionado à biblioteca!');
+}
+
+function openCharacterFromLibrary(charId) {
+  const found = library.find(c => c.id === charId);
+  if (!found) return;
+  activeCharId = found.id;
+  state = hydrateSurvivor(found);
+  balanceState = { d1: null, d2: null, poolLeft: null, history: [] };
+  lockState = null;
+  hackState = null;
+  currentView = 'sheet';
+  switchPage(1);
+  renderView();
+}
+
+function returnToLibrary() {
+  syncActiveCharacterToLibrary();
+  currentView = 'library';
+  activeCharId = null;
+  renderView();
+}
+
+function duplicateCharacterInLibrary(charId) {
+  const orig = library.find(c => c.id === charId);
+  if (!orig) return;
+  const copy = hydrateSurvivor(JSON.parse(JSON.stringify(orig)));
+  copy.id = 'surv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  copy.name = (orig.name || 'Sobrevivente') + ' (Cópia)';
+  copy.updatedTimestamp = Date.now();
+  library.unshift(copy);
+  saveLibrary();
+  if (currentUser && cloudAPI) cloudAPI.saveSurvivorImmediate(currentUser.uid, copy);
+  renderLibrary();
+  showToast('Ficha duplicada com sucesso!');
+}
+
+function askDeleteCharacter(charId) {
+  const found = library.find(c => c.id === charId);
+  if (!found) return;
+  pendingDeleteId = charId;
+  document.getElementById('delete-target-name').textContent = found.name || 'Sobrevivente sem nome';
+  const modal = document.getElementById('confirm-delete-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeConfirmDelete() {
+  pendingDeleteId = null;
+  const modal = document.getElementById('confirm-delete-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function confirmDeleteCharacter() {
+  if (!pendingDeleteId) return;
+  const targetId = pendingDeleteId;
+  library = library.filter(c => c.id !== targetId);
+  if (!deletedIds.includes(targetId)) deletedIds.push(targetId);
+  saveLibrary();
+  if (currentUser && cloudAPI) cloudAPI.deleteSurvivor(currentUser.uid, targetId);
+  closeConfirmDelete();
+  renderLibrary();
+  showToast('Sobrevivente excluído.');
+}
+
+function exportAllLibrary() {
+  downloadJSON({ app: 'DECLINIO_RPG_ALFA01', exportedAt: new Date().toISOString(), survivors: library }, 'declinio-biblioteca-completa.json');
+  showToast('Backup geral exportado!');
+}
+
+function exportSingleFromLibrary(charId) {
+  const found = library.find(c => c.id === charId);
+  if (!found) return;
+  const slug = (found.name || 'sobrevivente').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  downloadJSON(found, `declinio-${slug}.json`);
+  showToast('Ficha exportada!');
+}
+
+function exportCurrentCharacter() {
+  if (!state) return;
+  const slug = (state.name || 'sobrevivente').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  downloadJSON(state, `declinio-${slug}.json`);
+  showToast('Ficha exportada!');
+}
+
+function downloadJSON(dataObj, fileName) {
+  const blob = new Blob([JSON.stringify(dataObj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importToLibrary(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      let importedCount = 0;
+      if (parsed && Array.isArray(parsed.survivors)) {
+        parsed.survivors.forEach(item => {
+          const c = hydrateSurvivor(item);
+          c.id = 'surv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+          library.unshift(c);
+          if (currentUser && cloudAPI) cloudAPI.saveSurvivorImmediate(currentUser.uid, c);
+          importedCount++;
+        });
+      } else if (parsed && typeof parsed === 'object') {
+        const c = hydrateSurvivor(parsed);
+        c.id = 'surv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        library.unshift(c);
+        if (currentUser && cloudAPI) cloudAPI.saveSurvivorImmediate(currentUser.uid, c);
+        importedCount = 1;
+      }
+      saveLibrary();
+      renderLibrary();
+      showToast(`${importedCount} ficha(s) importada(s) com sucesso!`);
+    } catch (err) {
+      showToast('Arquivo JSON inválido.');
+    }
+    event.target.value = '';
+  };
+  reader.readAsText(file);
+}
+
+// =============================================================================
+// 6. SHEET RENDERING (PÁG. 01, PÁG. 02 E PÁG. 03)
+// =============================================================================
+function switchPage(pageNum) {
+  currentPage = pageNum;
+  [1, 2, 3].forEach(n => {
+    const sec = document.getElementById(`page-${n}`);
+    const tab = document.getElementById(`tab-p${n}`);
+    if (sec) sec.classList.toggle('hidden', n !== pageNum);
+    if (tab) tab.classList.toggle('active', n === pageNum);
+  });
+  if (pageNum === 3 && state) renderSceneTools();
+}
+
+function renderSheet() {
+  if (!state) return;
+  const stats = getDerivedStats();
+
+  // Header & Identity
+  document.getElementById('level-display').textContent = state.level;
+  document.getElementById('input-name').value = state.name || '';
+  document.getElementById('input-concept').value = state.concept || '';
+  document.getElementById('p2-char-name').textContent = (state.name || 'SEM NOME').toUpperCase();
+  document.getElementById('select-tipo').value = state.tipo || '';
+  document.getElementById('select-estilo').value = state.estilo || '';
+  document.getElementById('select-arquetipo').value = state.arquetipo || '';
+  document.getElementById('toggle-free-mode').checked = !!state.freeMode;
+
+  const tipoObj = TIPOS[state.tipo];
+  const estiloObj = ESTILOS[state.estilo];
+  const archObj = ARQUETIPOS[state.arquetipo];
+
+  document.getElementById('tipo-summary').textContent = tipoObj
+    ? `+1 passo em ${tipoObj.attrBonus.toUpperCase()} | Perícias: ${formatSkillGrantText(tipoObj.skillGrants)}`
+    : 'Escolha o Tipo para definir PV, PC e perícias iniciais.';
+  document.getElementById('estilo-summary').textContent = estiloObj
+    ? estiloObj.initiative
+    : 'Define iniciativa e habilidades de Nv 1 e Nv 6.';
+  document.getElementById('arquetipo-summary').textContent = archObj
+    ? `Perícias: ${Object.entries(archObj.skills).map(([k, d]) => `${SKILLS_DATA.find(s => s.id === k)?.name || k} (${d})`).join(', ')}`
+    : 'Concede 2 perícias treinadas (d8 e d6) e habilidades.';
+
+  // Play Mode Identity Banner
+  document.getElementById('play-name').textContent = state.name || 'SOBREVIVENTE SEM NOME';
+  document.getElementById('play-concept').textContent = state.concept || '';
+  document.getElementById('play-build-badges').innerHTML = [
+    `<span class="font-mono text-[10px] font-black px-2 py-0.5 bg-black text-white dark:bg-white dark:text-black">NV. ${state.level}</span>`,
+    tipoObj ? `<span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current">${tipoObj.name}</span>` : '',
+    estiloObj ? `<span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current">${estiloObj.name}</span>` : '',
+    archObj ? `<span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current">${archObj.name}</span>` : ''
+  ].join('');
+
+  // Dying Tracker Panel
+  const dyingPanel = document.getElementById('dying-panel');
+  const isDying = state.pvCurrent <= 0 || state.conditions.includes('morrendo');
+  dyingPanel.classList.toggle('hidden', !isDying);
+  if (isDying) {
+    document.getElementById('dying-excess-input').value = state.dyingExcess || 0;
+    document.getElementById('dying-dt-badge').textContent = `DT ${12 + (parseInt(state.dyingExcess, 10) || 0)}`;
+    document.getElementById('dying-rounds-pips').innerHTML = [1, 2, 3].map(r => `
+      <button onclick="toggleDyingRound(${r})" class="pip-box pip-dying rounded-sm ${state.dyingRounds >= r ? 'active' : ''}" title="Rodada ${r} de 3">${r}</button>
+    `).join('');
+  }
+
+  // Vitals & Bars
+  document.getElementById('pv-max-display').textContent = stats.pvMax;
+  document.getElementById('pv-current-input').value = state.pvCurrent;
+  const pvPct = Math.max(0, Math.min(100, Math.round((state.pvCurrent / stats.pvMax) * 100)));
+  document.getElementById('pv-bar').style.width = `${pvPct}%`;
+
+  document.getElementById('pc-max-display').textContent = stats.pcMax;
+  document.getElementById('pc-current-input').value = state.pcCurrent;
+  const pcPct = Math.max(0, Math.min(100, Math.round((state.pcCurrent / stats.pcMax) * 100)));
+  document.getElementById('pc-bar').style.width = `${pcPct}%`;
+
+  document.getElementById('guarda-display').textContent = stats.guarda;
+  const gBreak = document.getElementById('guarda-breakdown');
+  gBreak.textContent = stats.guardaNotes;
+  gBreak.title = stats.guardaNotes;
+
+  document.getElementById('pp-display').textContent = stats.ppPerm + stats.ppTemp;
+  document.getElementById('pp-breakdown').textContent = `${stats.ppPerm}P / ${stats.ppTemp}T`;
+
+  document.getElementById('speed-display').textContent = `${stats.speed}m`;
+  document.getElementById('speed-squares').textContent = `${Math.floor(stats.speed / 1.5)} quad.`;
+
+  // Quick Status Pill in Nav
+  const pill = document.getElementById('quick-status-pill');
+  if (pill) {
+    pill.textContent = `PV: ${state.pvCurrent}/${stats.pvMax} | PC: ${state.pcCurrent}/${stats.pcMax} | GUARDA: ${stats.guarda}${state.fearDie ? ` | MEDO: ${state.fearDie}` : ''}`;
+  }
+
+  // Cover & Reaction toggles
+  const coverBtn = document.getElementById('btn-cover-partial');
+  if (coverBtn) {
+    const active = state.cover === 'partial';
+    const cBonus = hasArchAbility('atirador_trincheira') ? '+3' : '+2';
+    coverBtn.textContent = active ? `🛡 Cob. Parcial (${cBonus})` : `🛡 Cob. Parcial`;
+    coverBtn.className = active
+      ? 'btn-tactical-solid px-2 py-1 text-[10px] rounded-sm'
+      : 'btn-tactical px-2 py-1 text-[10px] rounded-sm';
+  }
+  const reactBtn = document.getElementById('btn-reaction');
+  if (reactBtn) {
+    reactBtn.textContent = state.reactionUsed ? '⚡ Reação: USADA' : '⚡ Reação: OK';
+    reactBtn.className = state.reactionUsed
+      ? 'btn-danger px-2 py-1 text-[10px] rounded-sm'
+      : 'btn-tactical px-2 py-1 text-[10px] rounded-sm';
+  }
+
+  // Fear Die & Temp Stress
+  ['', 'd6', 'd8', 'd10'].forEach(fd => {
+    const id = fd === '' ? 'fear-btn-none' : `fear-btn-${fd}`;
+    const el = document.getElementById(id);
+    if (!el) return;
+    const isAct = (state.fearDie || '') === fd;
+    el.className = isAct
+      ? 'btn-tactical-solid px-1.5 py-0.5 text-[10px] rounded-sm'
+      : 'btn-tactical px-1.5 py-0.5 text-[10px] rounded-sm';
+  });
+
+  const tempEl = document.getElementById('active-temp-stress');
+  if (state.tempStressEffect) {
+    tempEl.innerHTML = `
+      <div class="flex items-start justify-between gap-1 p-1.5 bg-purple-900/15 border border-purple-700/50 rounded-sm">
+        <span><b>Ativo:</b> ${escapeHTML(state.tempStressEffect)}</span>
+        <button onclick="clearTempStress()" class="font-mono font-black text-red-600 px-1 no-print" title="Encerrar efeito temporário">✕</button>
+      </div>
+    `;
+  } else {
+    tempEl.textContent = 'Nenhum efeito temporário ativo.';
+  }
+
+  renderAttributes(stats.attrs);
+  renderStressAndWill(stats.maxWill);
+  renderConditions();
+  renderSkills();
+  renderAbilitiesPage();
+  renderPermanentStress();
+  renderInventory(stats.slotsInfo);
+  if (currentPage === 3) renderSceneTools();
+}
+
+function formatSkillGrantText(grants) {
+  const p = [];
+  if (grants.d6) p.push(`${grants.d6}×d6`);
+  if (grants.d8) p.push(`${grants.d8}×d8`);
+  if (grants.d10) p.push(`${grants.d10}×d10`);
+  return p.join(', ');
+}
+
+function renderAttributes(finalAttrs) {
+  const container = document.getElementById('attributes-container');
+  const attrDefs = [
+    { key: 'corpo', label: 'CORPO', desc: 'Força, resistência física e combate', traumaFix: '8.' },
+    { key: 'intelecto', label: 'INTELECTO', desc: 'Raciocínio, técnica e percepção', traumaFix: '7.' },
+    { key: 'alma', label: 'ALMA', desc: 'Carisma, presença e estabilidade mental', traumaFix: '9.' }
+  ];
+
+  const tipoObj = TIPOS[state.tipo];
+  container.innerHTML = attrDefs.map(a => {
+    const isTipoBonus = !state.freeMode && tipoObj && tipoObj.attrBonus === a.key;
+    const traumaFixedCount = countTraumaPrefix(a.traumaFix);
+    const hasFome = a.key === 'corpo' && state.conditions.includes('fome');
+    const hasSede = a.key === 'intelecto' && state.conditions.includes('sede');
+
+    return `
+      <div class="dossier-card p-2.5 rounded-sm flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1 flex-wrap">
+            <span class="font-mono text-xs font-black uppercase">${a.label}</span>
+            ${isTipoBonus ? `<span class="font-mono text-[9px] px-1 border border-current font-bold">+TIPO</span>` : ''}
+            ${hasFome ? `<span class="font-mono text-[9px] px-1 bg-red-800 text-white font-bold">FOME -1P</span>` : ''}
+            ${hasSede ? `<span class="font-mono text-[9px] px-1 bg-amber-700 text-white font-bold">SEDE -1P</span>` : ''}
+            ${traumaFixedCount > 0 ? `<span class="font-mono text-[9px] px-1 bg-red-800 text-white font-bold">-${traumaFixedCount} SEQ</span>` : ''}
+          </div>
+          <p class="text-[10px] opacity-70 truncate">${a.desc}</p>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <select onchange="setBaseAttribute('${a.key}', this.value)" class="dossier-input px-1 py-0.5 font-mono text-[10px] rounded-sm no-print edit-only" title="Dado base">
+            ${DICE_STEPS.map(d => `<option value="${d}" ${state.baseAttributes[a.key] === d ? 'selected' : ''}>${d}</option>`).join('')}
+          </select>
+          <button onclick="adjustAttrDelta('${a.key}', -1)" class="btn-tactical w-5 h-6 text-[10px] rounded-sm no-print edit-only">-</button>
+          <button onclick="openRollerModal({ attr: '${a.key}' })" class="w-10 h-8 font-mono text-sm font-black border-2 border-current rounded-sm hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition" title="Rolar teste de ${a.label}">
+            ${finalAttrs[a.key]}
+          </button>
+          <button onclick="adjustAttrDelta('${a.key}', 1)" class="btn-tactical w-5 h-6 text-[10px] rounded-sm no-print edit-only">+</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Array warning (d8, d8, d6)
+  const warn = document.getElementById('attr-array-warning');
+  if (!state.freeMode) {
+    const vals = Object.values(state.baseAttributes).sort().join(',');
+    const valid = vals === 'd6,d8,d8';
+    warn.classList.toggle('hidden', valid);
+    if (!valid) {
+      warn.textContent = '⚠ Distribuição padrão inicial: d8, d8 e d6 (ou ative "Livre").';
+    }
+  } else {
+    warn.classList.add('hidden');
+  }
+}
+
+function renderStressAndWill(maxWill) {
+  document.getElementById('will-max-label').textContent = maxWill;
+  document.getElementById('stress-count-text').textContent = `${state.stress} / 6`;
+  document.getElementById('will-count-text').textContent = `${Math.min(state.willpower, maxWill)} / ${maxWill}`;
+
+  document.getElementById('stress-pips').innerHTML = [1, 2, 3, 4, 5, 6].map(i => `
+    <button onclick="toggleStressPip(${i})" class="pip-box pip-stress rounded-sm ${state.stress >= i ? 'active' : ''}" title="Marcador de Estresse ${i}">${state.stress >= i ? '✕' : i}</button>
+  `).join('');
+
+  const willHTML = [];
+  for (let i = 1; i <= maxWill; i++) {
+    willHTML.push(`
+      <button onclick="toggleWillPip(${i})" class="pip-box pip-will rounded-sm ${state.willpower >= i ? 'active' : ''}" title="Marcador de Vontade ${i}">${state.willpower >= i ? '★' : i}</button>
+    `);
+  }
+  if (maxWill === 0) {
+    willHTML.push(`<span class="font-mono text-[10px] text-red-700 dark:text-red-400">Sem espaços de Vontade disponíveis.</span>`);
+  }
+  document.getElementById('will-pips').innerHTML = willHTML.join('');
+}
+
+function renderConditions() {
+  const container = document.getElementById('conditions-container');
+  const effectsBox = document.getElementById('conditions-effects-box');
+  const countEl = document.getElementById('conditions-active-count');
+  const active = state.conditions || [];
+
+  countEl.textContent = active.length ? `${active.length} condição(ões) ativa(s)` : 'Nenhuma condição ativa';
+
+  container.innerHTML = CONDITIONS_DATA.map(c => {
+    const isOn = active.includes(c.id);
+    return `
+      <button onclick="toggleCondition('${c.id}')" class="px-2 py-1 font-mono text-[10px] font-bold rounded-sm border border-current transition ${isOn ? 'bg-red-800 text-white border-red-800' : 'opacity-65 hover:opacity-100'}">
+        ${isOn ? '● ' : ''}${c.name}
+      </button>
+    `;
+  }).join('');
+
+  if (active.length > 0) {
+    effectsBox.classList.remove('hidden');
+    effectsBox.innerHTML = active.map(id => {
+      const c = CONDITIONS_DATA.find(x => x.id === id);
+      if (!c) return '';
+      return `<p><b>${c.name}:</b> ${c.effect}</p>`;
+    }).join('');
+  } else {
+    effectsBox.classList.add('hidden');
+    effectsBox.innerHTML = '';
+  }
+}
+
+function renderSkills() {
+  const grid = document.getElementById('skills-grid');
+  const categories = ['TÉCNICAS', 'SOCIAIS', 'COMBATE', 'GERAIS'];
+  const arch = ARQUETIPOS[state.arquetipo];
+  const tipoObj = TIPOS[state.tipo];
+  const hasMaoLeve = hasArchAbility('mao_leve');
+
+  const tracker = document.getElementById('skill-budget-tracker');
+  if (tipoObj) {
+    const g = tipoObj.skillGrants;
+    const c = state.tipoSkillChoices;
+    const parts = [];
+    if (g.d10 > 0) parts.push(`d10: ${c.d10.length}/${g.d10}`);
+    if (g.d8 > 0) parts.push(`d8: ${c.d8.length}/${g.d8}`);
+    if (g.d6 > 0) parts.push(`d6: ${c.d6.length}/${g.d6}`);
+    tracker.innerHTML = `Escolhas do Tipo (${tipoObj.name}): <b>${parts.join(' | ')}</b>`;
+  } else {
+    tracker.innerHTML = `Selecione um <b>Tipo</b> e um <b>Arquétipo</b> para distribuir suas perícias.`;
+  }
+
+  grid.innerHTML = categories.map(cat => {
+    const catSkills = SKILLS_DATA.filter(s => s.cat === cat);
+    return `
+      <div class="dossier-box p-2.5 rounded-sm">
+        <div class="flex items-center justify-between border-b border-current pb-1 mb-2">
+          <h4 class="font-mono text-xs font-black uppercase tracking-wider">${cat}</h4>
+          <span class="font-mono text-[10px] opacity-70">${catSkills.length} perícias</span>
+        </div>
+        <div class="space-y-1.5">
+          ${catSkills.map(skill => {
+            const die = getSkillDie(skill.id);
+            const isTrained = die !== 'd4';
+            const archDie = arch && arch.skills[skill.id];
+            const isTipoD6 = state.tipoSkillChoices.d6.includes(skill.id);
+            const isTipoD8 = state.tipoSkillChoices.d8.includes(skill.id);
+            const isTipoD10 = state.tipoSkillChoices.d10.includes(skill.id);
+            const hasTraumaSkillPenalty = (state.permanentStress || []).some((pText, idx) => pText && pText.trim().startsWith('5.') && (state.permanentStressTargets || [])[idx] === skill.id);
+
+            // SUBSISTEMAS CORRIGIDOS CONFORME ALFA 0.1
+            let subInfo = '';
+            if (skill.subsystem === 'lockpick') {
+              const lockAtt = getLockpickAttempts(die);
+              subInfo = `${lockAtt} tent./rodada${hasMaoLeve ? ` • Desarmar: ${getExplosivesAttempts(die)}/chave` : ''}`;
+            } else if (skill.subsystem === 'hacking') {
+              subInfo = `${getHackingAttempts(die)} tent./chave`;
+            } else if (skill.subsystem === 'explosives') {
+              subInfo = `Desarmar: ${getExplosivesAttempts(die)} tent./chave`;
+            } else if (skill.subsystem === 'balance') {
+              subInfo = `${getBalanceDiceCount(die)} Dados Equil. (d4)`;
+            } else if (skill.subsystem === 'stealth') {
+              subInfo = state.stealthCoords.length ? `Coord. ativas: ${state.stealthCoords.join(', ')}` : 'Cena de Furtividade';
+            }
+
+            return `
+              <div class="dossier-card px-2 py-1.5 rounded-sm flex items-center justify-between gap-1.5 ${isTrained ? 'border-l-4 border-l-current' : 'opacity-85'}">
+                <button onclick="openRollerModal({ attr: '${skill.defaultAttr}', skillId: '${skill.id}' })" class="skill-roll-btn min-w-0 flex-1 text-left rounded-sm px-1 py-0.5" title="Rolar ${skill.name}">
+                  <div class="flex items-center gap-1 flex-wrap">
+                    <span class="text-xs font-bold truncate">${skill.name}</span>
+                    ${archDie ? `<span class="font-mono text-[9px] px-1 border border-current font-bold">ARQ</span>` : ''}
+                    ${(isTipoD6 || isTipoD8 || isTipoD10) ? `<span class="font-mono text-[9px] px-1 border border-current font-bold">TIPO</span>` : ''}
+                    ${hasTraumaSkillPenalty ? `<span class="font-mono text-[9px] px-1 bg-red-800 text-white font-bold">-1 SEQ</span>` : ''}
+                  </div>
+                  ${subInfo ? `<span class="block font-mono text-[9px] opacity-75">${subInfo}</span>` : ''}
+                </button>
+
+                <div class="flex items-center gap-1 shrink-0">
+                  ${tipoObj && !archDie ? renderTipoSkillPills(skill.id, tipoObj.skillGrants) : ''}
+                  <button onclick="adjustSkillDelta('${skill.id}', -1)" class="btn-tactical w-5 h-6 text-[10px] rounded-sm no-print edit-only" title="Reduzir 1 passo">-</button>
+                  <button onclick="openRollerModal({ attr: '${skill.defaultAttr}', skillId: '${skill.id}' })" class="w-9 h-6 text-center font-mono text-xs font-black border border-current rounded-sm hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black ${isTrained ? 'underline' : ''}" title="Rolar ${skill.name} (${die})">${die}</button>
+                  <button onclick="adjustSkillDelta('${skill.id}', 1)" class="btn-tactical w-5 h-6 text-[10px] rounded-sm no-print edit-only" title="Aumentar 1 passo">+</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderTipoSkillPills(skillId, grants) {
+  const tiers = ['d6', 'd8', 'd10'].filter(t => grants[t] > 0);
+  return tiers.map(t => {
+    const active = state.tipoSkillChoices[t].includes(skillId);
+    return `
+      <button onclick="toggleTipoSkillChoice('${skillId}', '${t}')" class="px-1 h-5 font-mono text-[9px] border border-current rounded-sm no-print edit-only ${active ? 'bg-black text-white dark:bg-white dark:text-black font-black' : 'opacity-40 hover:opacity-100'}" title="Alocar perícia inicial ${t} do Tipo">
+        ${t}
+      </button>
+    `;
+  }).join('');
+}
+
+// =============================================================================
+// 7. ABILITIES & PERMANENT STRESS (PÁG. 02)
+// =============================================================================
+function renderAbilitiesPage() {
+  const container = document.getElementById('abilities-list-container');
+  const pendingBadge = document.getElementById('abilities-pending-badge');
+  const tipoObj = TIPOS[state.tipo];
+  const estiloObj = ESTILOS[state.estilo];
+  const archObj = ARQUETIPOS[state.arquetipo];
+
+  const blocks = [];
+  let pendingCount = 0;
+
+  if (tipoObj) {
+    blocks.push(`
+      <div class="dossier-card p-3 rounded-sm">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono text-[9px] font-black px-1.5 py-0.5 bg-black text-white dark:bg-white dark:text-black uppercase">TIPO • ${tipoObj.name}</span>
+            <h4 class="font-mono text-xs font-black uppercase">${tipoObj.abilityName}</h4>
+          </div>
+          <span class="font-mono text-[10px] font-bold opacity-80">${tipoObj.abilityCost}</span>
+        </div>
+        <p class="text-xs opacity-90 leading-snug">${tipoObj.abilityDesc}</p>
+        ${state.level >= 10 ? `<p class="text-xs mt-1.5 p-1.5 dossier-box rounded-sm font-semibold">${tipoObj.abilityNv10Desc}</p>` : ''}
+      </div>
+    `);
+  }
+
+  if (estiloObj) {
+    blocks.push(`
+      <div class="dossier-card p-3 rounded-sm">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono text-[9px] font-black px-1.5 py-0.5 border border-current uppercase">ESTILO NV. 1 • ${estiloObj.name}</span>
+            <h4 class="font-mono text-xs font-black uppercase">${estiloObj.lv1.name}</h4>
+          </div>
+          ${renderQuickCostButton(estiloObj.lv1)}
+        </div>
+        <p class="text-xs opacity-90 leading-snug">${estiloObj.lv1.desc}</p>
+      </div>
+    `);
+    if (state.level >= 6) {
+      blocks.push(`
+        <div class="dossier-card p-3 rounded-sm">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-mono text-[9px] font-black px-1.5 py-0.5 border border-current uppercase">ESTILO NV. 6 • ${estiloObj.name}</span>
+              <h4 class="font-mono text-xs font-black uppercase">${estiloObj.lv6.name}</h4>
+            </div>
+            ${renderQuickCostButton(estiloObj.lv6)}
+          </div>
+          <p class="text-xs opacity-90 leading-snug">${estiloObj.lv6.desc}</p>
+        </div>
+      `);
+    }
+  }
+
+  // Archetype milestones: lv1, lv3, lv7, lv11
+  const archMilestones = [
+    { key: 'lv1', lv: 1 },
+    { key: 'lv3', lv: 3 },
+    { key: 'lv7', lv: 7 },
+    { key: 'lv11', lv: 11 }
+  ].filter(m => state.level >= m.lv);
+
+  if (archObj) {
+    archMilestones.forEach(m => {
+      const chosenId = state.archAbilities[m.key];
+      const chosen = archObj.abilities.find(a => a.id === chosenId);
+      if (chosen) {
+        blocks.push(`
+          <div class="dossier-card p-3 rounded-sm">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-mono text-[9px] font-black px-1.5 py-0.5 border border-current uppercase">ARQ. NV. ${m.lv}</span>
+                <h4 class="font-mono text-xs font-black uppercase">${chosen.name}</h4>
+              </div>
+              <div class="flex items-center gap-1.5">
+                ${renderQuickCostButton(chosen)}
+                <button onclick="openAbilityPickerModal('arch', '${m.key}')" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm no-print edit-only">Trocar</button>
+              </div>
+            </div>
+            <p class="text-xs opacity-90 leading-snug">${chosen.desc}</p>
+          </div>
+        `);
+      } else {
+        pendingCount++;
+        blocks.push(`
+          <button onclick="openAbilityPickerModal('arch', '${m.key}')" class="w-full p-3 border-2 border-dashed border-red-700 text-left rounded-sm hover:bg-red-500/10 transition no-print">
+            <span class="font-mono text-xs font-black uppercase text-red-700 dark:text-red-400">+ Escolher Habilidade de Arquétipo (Nível ${m.lv})</span>
+          </button>
+        `);
+      }
+    });
+  }
+
+  // General milestones: lv2, lv4, lv5, lv8, lv9, lv12
+  const genMilestones = [
+    { key: 'lv2', lv: 2 },
+    { key: 'lv4', lv: 4 },
+    { key: 'lv5', lv: 5 },
+    { key: 'lv8', lv: 8 },
+    { key: 'lv9', lv: 9 },
+    { key: 'lv12', lv: 12 }
+  ].filter(m => state.level >= m.lv);
+
+  genMilestones.forEach(m => {
+    const chosenId = state.genAbilities[m.key];
+    const chosen = GENERAL_ABILITIES.find(g => g.id === chosenId);
+    if (chosen) {
+      blocks.push(`
+        <div class="dossier-card p-3 rounded-sm">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-mono text-[9px] font-black px-1.5 py-0.5 bg-zinc-800 text-white dark:bg-zinc-200 dark:text-black uppercase">GERAL NV. ${m.lv}</span>
+              <h4 class="font-mono text-xs font-black uppercase">${chosen.name}</h4>
+            </div>
+            <button onclick="openAbilityPickerModal('gen', '${m.key}')" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm no-print edit-only">Trocar</button>
+          </div>
+          <p class="text-xs opacity-90 leading-snug">${chosen.desc}</p>
+        </div>
+      `);
+    } else {
+      pendingCount++;
+      blocks.push(`
+        <button onclick="openAbilityPickerModal('gen', '${m.key}')" class="w-full p-3 border-2 border-dashed border-amber-700 text-left rounded-sm hover:bg-amber-500/10 transition no-print">
+          <span class="font-mono text-xs font-black uppercase text-amber-700 dark:text-amber-400">+ Escolher Habilidade Geral (Nível ${m.lv})</span>
+        </button>
+      `);
+    }
+  });
+
+  if (blocks.length === 0) {
+    container.innerHTML = `<p class="text-xs opacity-70 italic p-4 text-center">Selecione Tipo, Estilo e Arquétipo na Página 01 para visualizar suas habilidades.</p>`;
+  } else {
+    container.innerHTML = blocks.join('');
+  }
+
+  pendingBadge.classList.toggle('hidden', pendingCount === 0);
+  pendingBadge.textContent = `${pendingCount} ESCOLHA(S) PENDENTE(S)`;
+}
+
+function renderQuickCostButton(ab) {
+  const cost = ab.cost || '';
+  const pcMatch = cost.match(/(\d+)\s*PC/i);
+  const stressMatch = cost.match(/(\d+)\s*Estresse/i);
+  const btns = [];
+  if (pcMatch) {
+    const amt = parseInt(pcMatch[1], 10);
+    btns.push(`<button onclick="spendPC(${amt}, '${escapeAttr(ab.name)}')" class="btn-accent-pc px-2 py-0.5 text-[10px] rounded-sm no-print">-${amt} PC</button>`);
+  }
+  if (stressMatch) {
+    const amt = parseInt(stressMatch[1], 10);
+    btns.push(`<button onclick="addStress(${amt}, '${escapeAttr(ab.name)}')" class="btn-accent-pv px-2 py-0.5 text-[10px] rounded-sm no-print">+${amt} Estresse</button>`);
+  }
+  if (btns.length === 0 && cost) {
+    return `<span class="font-mono text-[10px] font-bold opacity-75">${cost}</span>`;
+  }
+  return btns.join(' ');
+}
+
+function openAbilityPickerModal(kind, milestoneKey) {
+  currentPickerContext = { kind, milestoneKey };
+  const modal = document.getElementById('ability-picker-modal');
+  const title = document.getElementById('picker-modal-title');
+  const sub = document.getElementById('picker-modal-subtitle');
+  const list = document.getElementById('picker-modal-list');
+
+  if (kind === 'arch') {
+    const arch = ARQUETIPOS[state.arquetipo];
+    if (!arch) return;
+    title.textContent = `ARQUÉTIPO: ${arch.name.toUpperCase()}`;
+    sub.textContent = `Escolha a habilidade para o marco ${milestoneKey.toUpperCase()}.`;
+    const alreadyPicked = Object.entries(state.archAbilities)
+      .filter(([k, v]) => k !== milestoneKey && v)
+      .map(([, v]) => v);
+
+    list.innerHTML = arch.abilities.map(ab => {
+      const taken = alreadyPicked.includes(ab.id);
+      const selected = state.archAbilities[milestoneKey] === ab.id;
+      return `
+        <div class="dossier-card p-3 rounded-sm flex items-start justify-between gap-3 ${taken ? 'opacity-45' : ''}">
+          <div>
+            <div class="flex items-center gap-2">
+              <h4 class="font-mono text-xs font-black uppercase">${ab.name}</h4>
+              <span class="font-mono text-[10px] opacity-75">${ab.cost || ''}</span>
+            </div>
+            <p class="text-xs opacity-85 mt-1">${ab.desc}</p>
+          </div>
+          <button onclick="confirmPickAbility('${ab.id}')" ${taken ? 'disabled' : ''} class="${selected ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1.5 text-[11px] rounded-sm shrink-0">
+            ${taken ? 'Já possui' : selected ? 'Selecionada' : 'Escolher'}
+          </button>
+        </div>
+      `;
+    }).join('');
+  } else {
+    title.textContent = `HABILIDADES GERAIS (${milestoneKey.toUpperCase()})`;
+    sub.textContent = 'Selecione uma Habilidade Geral cujos pré-requisitos você cumpre.';
+    const pickedList = Object.entries(state.genAbilities)
+      .filter(([k, v]) => k !== milestoneKey && v)
+      .map(([, v]) => v);
+
+    list.innerHTML = GENERAL_ABILITIES.map(g => {
+      const countPicked = pickedList.filter(x => x === g.id).length;
+      const blockedByLimit = (!g.repeatable && !g.maxCount && countPicked >= 1) || (g.maxCount && countPicked >= g.maxCount);
+      const prereqOk = checkGenPrereq(g);
+      const disabled = blockedByLimit || !prereqOk;
+      const selected = state.genAbilities[milestoneKey] === g.id;
+
+      return `
+        <div class="dossier-card p-3 rounded-sm flex items-start justify-between gap-3 ${disabled ? 'opacity-50' : ''}">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h4 class="font-mono text-xs font-black uppercase">${g.name}</h4>
+              <span class="font-mono text-[10px] px-1.5 py-0.5 border border-current ${prereqOk ? 'opacity-75' : 'text-red-700 border-red-700'}">Req: ${g.prereqText}</span>
+            </div>
+            <p class="text-xs opacity-85 mt-1">${g.desc}</p>
+          </div>
+          <button onclick="confirmPickAbility('${g.id}')" ${disabled ? 'disabled' : ''} class="${selected ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1.5 text-[11px] rounded-sm shrink-0">
+            ${!prereqOk ? 'Bloqueada' : blockedByLimit ? 'Limite' : selected ? 'Selecionada' : 'Escolher'}
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function checkGenPrereq(gen) {
+  if (gen.prereqLevel && state.level < gen.prereqLevel) return false;
+  if (gen.prereqSkill) {
+    const cur = DICE_STEPS.indexOf(getSkillDie(gen.prereqSkill.id));
+    const req = DICE_STEPS.indexOf(gen.prereqSkill.min);
+    if (cur < req) return false;
+  }
+  if (gen.prereqAnySkill) {
+    const ok = gen.prereqAnySkill.some(req => DICE_STEPS.indexOf(getSkillDie(req.id)) >= DICE_STEPS.indexOf(req.min));
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function closeAbilityPickerModal() {
+  currentPickerContext = null;
+  const modal = document.getElementById('ability-picker-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function confirmPickAbility(abilityId) {
+  if (!currentPickerContext) return;
+  if (currentPickerContext.kind === 'arch') {
+    state.archAbilities[currentPickerContext.milestoneKey] = abilityId;
+  } else {
+    state.genAbilities[currentPickerContext.milestoneKey] = abilityId;
+  }
+  closeAbilityPickerModal();
+  saveAndRender();
+}
+
+function renderPermanentStress() {
+  const container = document.getElementById('permanent-stress-container');
+  const perms = state.permanentStress || ['', '', '', ''];
+  const targets = state.permanentStressTargets || ['', '', '', ''];
+  let filled = 0;
+
+  container.innerHTML = [0, 1, 2, 3].map(idx => {
+    const val = perms[idx] || '';
+    if (val.trim()) filled++;
+    const needsAttr = val.trim().startsWith('4.');
+    const needsSkill = val.trim().startsWith('5.');
+
+    return `
+      <div class="dossier-card p-2 rounded-sm space-y-1.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="font-mono text-[10px] font-black opacity-70">0${idx + 1}.</span>
+          <select onchange="setPermanentStress(${idx}, this.value)" class="dossier-input flex-1 px-1.5 py-1 text-[11px] font-bold rounded-sm">
+            <option value="">-- Vazio --</option>
+            ${PERM_STRESS_TABLE.map(t => `<option value="${t.label}" ${val === t.label ? 'selected' : ''}>${t.label}</option>`).join('')}
+          </select>
+        </div>
+        ${needsAttr ? `
+          <select onchange="setPermanentStressTarget(${idx}, this.value)" class="dossier-input w-full px-1.5 py-1 text-[10px] font-mono rounded-sm">
+            <option value="">Escolha o Atributo (-1 passo)</option>
+            <option value="corpo" ${targets[idx] === 'corpo' ? 'selected' : ''}>CORPO</option>
+            <option value="intelecto" ${targets[idx] === 'intelecto' ? 'selected' : ''}>INTELECTO</option>
+            <option value="alma" ${targets[idx] === 'alma' ? 'selected' : ''}>ALMA</option>
+          </select>
+        ` : ''}
+        ${needsSkill ? `
+          <select onchange="setPermanentStressTarget(${idx}, this.value)" class="dossier-input w-full px-1.5 py-1 text-[10px] font-mono rounded-sm">
+            <option value="">Escolha a Perícia (-1 passo)</option>
+            ${SKILLS_DATA.map(s => `<option value="${s.id}" ${targets[idx] === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
+          </select>
+        ` : ''}
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('unplayable-warning').classList.toggle('hidden', filled < 4);
+}
+
+// =============================================================================
+// 8. INVENTORY & DIRECT WEAPON ATTACKS (PÁG. 02)
+// =============================================================================
+function renderInventory(slotsInfo) {
+  const container = document.getElementById('inventory-container');
+  const badge = document.getElementById('slots-counter-badge');
+  const overload = document.getElementById('overload-warning');
+
+  badge.textContent = `SLOTS: ${slotsInfo.used} / ${slotsInfo.max}`;
+  const isOver = slotsInfo.used > slotsInfo.max;
+  badge.classList.toggle('bg-red-800', isOver);
+  badge.classList.toggle('text-white', isOver);
+  overload.classList.toggle('hidden', !isOver);
+
+  const inv = state.inventory || [];
+  if (inv.length === 0) {
+    container.innerHTML = `<p class="text-xs opacity-70 italic p-4 text-center">Mochila vazia. Use "+ Catálogo Oficial" ou "+ Item Customizado" para adicionar equipamentos.</p>`;
+    return;
+  }
+
+  const hasHolster = inv.some(i => i.isHolster || i.catalogId === 'coldre_tatico');
+  const hasSling = inv.some(i => i.isSling || i.catalogId === 'bandoleira_tatica');
+
+  container.innerHTML = inv.map((item, idx) => {
+    const isWeapon = item.cat === 'melee' || item.cat === 'ranged' || item.cat === 'explosives';
+    const isArmor = item.cat === 'armor';
+    const slotText = item.inHolster
+      ? '0 slots (Coldre)'
+      : item.stackable
+        ? `${item.qty} un.`
+        : `${Math.max(0, (item.slots || 0) * (item.qty || 1) - (item.inSling ? 1 : 0))} slot(s)`;
+
+    return `
+      <div class="dossier-card p-2.5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${item.broken ? 'border-red-700 opacity-75' : ''}">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono text-xs font-black uppercase ${item.broken ? 'line-through text-red-700 dark:text-red-400' : ''}">${escapeHTML(item.name)}</span>
+            <span class="font-mono text-[10px] px-1.5 py-0.5 border border-current">${slotText}</span>
+            ${item.damage ? `<span class="font-mono text-[10px] px-1.5 py-0.5 bg-red-800 text-white font-bold">${item.damage}</span>` : ''}
+            ${item.range ? `<span class="font-mono text-[10px] opacity-75">${item.range}</span>` : ''}
+            ${item.broken ? `<span class="font-mono text-[9px] px-1 bg-red-700 text-white font-black">QUEBRADO</span>` : ''}
+            ${item.equipped ? `<span class="font-mono text-[9px] px-1 bg-emerald-700 text-white font-black">EQUIPADO</span>` : ''}
+          </div>
+          ${item.desc ? `<p class="text-[11px] opacity-75 mt-0.5">${escapeHTML(item.desc)}</p>` : ''}
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 shrink-0 no-print">
+          ${isWeapon && !item.broken ? `<button onclick="attackWithWeapon(${idx})" class="btn-danger px-2.5 py-1 text-[10px] rounded-sm">⚔ Atacar</button>` : ''}
+          ${item.cap ? `
+            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 border border-current">${item.currentAmmo ?? item.cap}/${item.cap}</span>
+            <button onclick="fireWeapon(${idx}, 1)" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Disparar 1">-1</button>
+            ${item.hasBurst ? `<button onclick="fireWeapon(${idx}, 4)" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Rajada (4 munições -> RA)">Rajada</button>` : ''}
+            <button onclick="reloadWeapon(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">↻ Recarregar</button>
+          ` : ''}
+          ${item.isChainsaw ? `<button onclick="useChainsawFuel(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">⛽ -1 Comb.</button>` : ''}
+          ${isArmor ? `<button onclick="toggleEquipArmor(${idx})" class="${item.equipped ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.equipped ? 'Desequipar' : 'Equipar'}</button>` : ''}
+          ${item.ppTempMax ? `
+            <button onclick="adjustVestPP(${idx}, -1)" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm">PP -1</button>
+            <span class="font-mono text-[10px] font-black">${item.ppTempCurrent ?? item.ppTempMax}/${item.ppTempMax}</span>
+            <button onclick="adjustVestPP(${idx}, 1)" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm">+1</button>
+          ` : ''}
+          ${item.isMedkit ? `<button onclick="useMedkit(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">✚ Usar (${item.usesLeft ?? item.maxUses}/${item.maxUses})</button>` : ''}
+          ${item.isAdrenaline ? `<button onclick="useAdrenaline(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">⚡ Aplicar</button>` : ''}
+          ${(item.isFood || item.isWater || item.isConsumable) ? `<button onclick="consumeItemUnit(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">Consumir</button>` : ''}
+          ${item.hasToggle ? `<button onclick="toggleItemSwitch(${idx})" class="${item.toggleOn ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.toggleOn ? item.toggleLabels[1] : item.toggleLabels[0]}</button>` : ''}
+          ${hasHolster && item.weightClass === 'light' ? `<button onclick="toggleHolster(${idx})" class="${item.inHolster ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">Coldre</button>` : ''}
+          ${hasSling && item.weightClass === 'heavy' ? `<button onclick="toggleSling(${idx})" class="${item.inSling ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">Bandoleira</button>` : ''}
+          ${isWeapon ? `<button onclick="toggleBroken(${idx})" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm" title="Marcar Quebrado/Consertado">🔧</button>` : ''}
+          <button onclick="changeItemQty(${idx}, -1)" class="btn-tactical w-6 py-1 text-[10px] rounded-sm">-</button>
+          <span class="font-mono text-xs font-bold w-6 text-center">${item.qty || 1}</span>
+          <button onclick="changeItemQty(${idx}, 1)" class="btn-tactical w-6 py-1 text-[10px] rounded-sm">+</button>
+          <button onclick="removeItem(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm text-red-700 dark:text-red-400">✕</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// =============================================================================
+// 9. OFFICIAL DECLÍNIO DICE ROLLER (RA, RB, CRÍTICO, FALHA, MEDO, ARMAS)
+// =============================================================================
+function rollDie(sides) {
+  return Math.floor(Math.random() * sides) + 1;
+}
+
+function openRollerModal(opts = {}) {
+  rollerWeaponContext = opts.weapon || null;
+  const attrSel = document.getElementById('roller-attr');
+  const skillSel = document.getElementById('roller-skill');
+  const dtInput = document.getElementById('roller-dt');
+  const weaponBar = document.getElementById('roller-weapon-bar');
+  const useRaCheck = document.getElementById('roller-use-ra');
+
+  if (opts.attr) attrSel.value = opts.attr;
+  skillSel.value = opts.skillId || '';
+  dtInput.value = opts.dt !== undefined ? opts.dt : 7;
+  document.getElementById('roller-step-mod').value = '0';
+  document.getElementById('roller-extra1').value = '';
+  document.getElementById('roller-extra2').value = '';
+  document.getElementById('roller-flat-mod').value = opts.flatMod || 0;
+  useRaCheck.checked = !!opts.useRA;
+
+  if (rollerWeaponContext) {
+    weaponBar.classList.remove('hidden');
+    document.getElementById('roller-weapon-name').textContent = `⚔ ${rollerWeaponContext.name}`;
+    document.getElementById('roller-weapon-dmg-info').textContent = `Dano: ${rollerWeaponContext.damage}`;
+  } else {
+    weaponBar.classList.add('hidden');
+  }
+
+  document.getElementById('roller-context-subtitle').textContent = opts.title || 'Atributo + Perícia (máx. 4 dados válidos; soma os 3 maiores)';
+  updateRollerPreview();
+  renderRollHistory();
+
+  const modal = document.getElementById('roller-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeRollerModal() {
+  const modal = document.getElementById('roller-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function getRollerDicePool() {
+  const attrs = getFinalAttributes();
+  const attrKey = document.getElementById('roller-attr').value;
+  const skillId = document.getElementById('roller-skill').value;
+  const stepMod = parseInt(document.getElementById('roller-step-mod').value, 10) || 0;
+  const extra1 = document.getElementById('roller-extra1').value;
+  const extra2 = document.getElementById('roller-extra2').value;
+
+  const pool = [];
+  pool.push({ label: attrKey.toUpperCase(), die: attrs[attrKey] || 'd6' });
+
+  if (skillId) {
+    const sk = SKILLS_DATA.find(s => s.id === skillId);
+    const baseSkDie = getSkillDie(skillId);
+    const modSkDie = stepUp(baseSkDie, stepMod);
+    pool.push({ label: sk ? sk.name : skillId, die: modSkDie });
+  }
+  if (extra1) pool.push({ label: 'Extra 1', die: extra1 });
+  if (extra2) pool.push({ label: 'Extra 2', die: extra2 });
+
+  // Limite oficial de 4 dados válidos (p. 26)
+  return pool.slice(0, 4);
+}
+
+function updateRollerPreview() {
+  const pool = getRollerDicePool();
+  const fear = state.fearDie || '';
+  const parts = pool.map(p => `${p.label} (${p.die})`);
+  let txt = `Dados: ${parts.join(' + ')}`;
+  if (fear) txt += `  |  👁 Dado de Medo: ${fear}`;
+  document.getElementById('roller-pool-preview').textContent = txt;
+}
+
+function executeDeclinioRoll() {
+  const pool = getRollerDicePool();
+  const dt = parseInt(document.getElementById('roller-dt').value, 10) || 0;
+  const flatMod = parseInt(document.getElementById('roller-flat-mod').value, 10) || 0;
+  const attrKey = document.getElementById('roller-attr').value;
+
+  // Sequelas #7, #8, #9 (-1 fixo em INTELECTO, CORPO, ALMA)
+  let traumaFlat = 0;
+  if (attrKey === 'corpo') traumaFlat -= countTraumaPrefix('8.');
+  if (attrKey === 'intelecto') traumaFlat -= countTraumaPrefix('7.');
+  if (attrKey === 'alma') traumaFlat -= countTraumaPrefix('9.');
+  if (attrKey === 'corpo' && state.conditions.includes('fome')) traumaFlat -= 1;
+  if (attrKey === 'intelecto' && state.conditions.includes('sede')) traumaFlat -= 1;
+
+  const rolls = pool.map((p, idx) => ({
+    idx,
+    label: p.label,
+    die: p.die,
+    sides: dieMax(p.die),
+    value: rollDie(dieMax(p.die)),
+    discardedByFear: false
+  }));
+
+  let fearResult = null;
+  let overcameFear = false;
+  if (state.fearDie) {
+    const fSides = dieMax(state.fearDie);
+    const fVal = rollDie(fSides);
+    const fanaticoWin = hasArchAbility('eu_ja_sabia') ? 2 : 1;
+    overcameFear = fVal <= fanaticoWin;
+    fearResult = { die: state.fearDie, value: fVal, surrendered: false };
+    if (overcameFear) {
+      state.fearDie = '';
+      syncActiveCharacterToLibrary();
+      renderSheet();
+    } else {
+      rolls.forEach(r => {
+        if (r.value <= fVal) r.discardedByFear = true;
+      });
+    }
+  }
+
+  lastRollResult = {
+    rolls,
+    fearResult,
+    overcameFear,
+    dt,
+    flatMod: flatMod + traumaFlat,
+    traumaFlat,
+    weapon: rollerWeaponContext,
+    useRA: document.getElementById('roller-use-ra').checked
+  };
+
+  computeAndRenderRollResult();
+  pushRollToHistory();
+}
+
+function computeRollSummary(res) {
+  const valid = res.rolls.filter(r => !r.discardedByFear);
+  const sortedDesc = [...valid].sort((a, b) => b.value - a.value);
+  const kept = sortedDesc.slice(0, 3); // Soma no máximo os 3 maiores (p. 26)
+  const keptSum = kept.reduce((acc, r) => acc + r.value, 0);
+  const fearBonus = res.fearResult && res.fearResult.surrendered ? res.fearResult.value : 0;
+  const total = keptSum + res.flatMod + fearBonus;
+
+  const ra = valid.length ? Math.max(...valid.map(r => r.value)) : 0;
+  const rb = valid.length ? Math.min(...valid.map(r => r.value)) : 0;
+
+  // Sucesso Crítico: 2+ dados válidos iguais >= 6
+  const counts = {};
+  valid.forEach(r => { counts[r.value] = (counts[r.value] || 0) + 1; });
+  const isCrit = Object.entries(counts).some(([v, c]) => parseInt(v, 10) >= 6 && c >= 2);
+  const isFumble = (counts[1] || 0) >= 2;
+
+  const passed = isFumble ? false : (isCrit ? true : total >= res.dt);
+
+  // Cálculo de dano se arma
+  let damageText = '';
+  if (res.weapon && passed) {
+    const baseRoll = res.useRA ? ra : rb;
+    const dmgMatch = String(res.weapon.damage || '').match(/RB\s*\+\s*(\d+)/i);
+    if (dmgMatch) {
+      let bonus = parseInt(dmgMatch[1], 10);
+      // Bônus de Soldado (... para bellum) ou Trabalhador Rural (Ferramenta de Trabalho)
+      const isHeavyAmmo = (res.weapon.props || []).some(p => p.toLowerCase().includes('munição pesada'));
+      const isTool = (res.weapon.props || []).some(p => p.toLowerCase().includes('ferramenta'));
+      if (isHeavyAmmo && hasArchAbility('para_bellum')) bonus += 1;
+      if (isTool && hasArchAbility('ferramenta_trabalho')) bonus += 1;
+      const totalDmg = isCrit ? (baseRoll * 2 + bonus) : (baseRoll + bonus);
+      damageText = `${totalDmg} de dano (${isCrit ? `${baseRoll}+${baseRoll} CRÍTICO` : `${res.useRA ? 'RA' : 'RB'} ${baseRoll}`} + ${bonus})`;
+    } else {
+      damageText = `Dano da arma: ${res.weapon.damage}`;
+    }
+  }
+
+  return { valid, total, ra, rb, isCrit, isFumble, passed, damageText };
+}
+
+function computeAndRenderRollResult() {
+  const box = document.getElementById('roller-result-box');
+  if (!lastRollResult) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  const s = computeRollSummary(lastRollResult);
+  const r = lastRollResult;
+
+  const chips = r.rolls.map(d => {
+    const cls = ['die-chip rounded-sm'];
+    if (d.discardedByFear) cls.push('is-discarded');
+    else {
+      if (d.value === s.ra && s.valid.length > 0) cls.push('is-ra');
+      if (d.value === s.rb && s.valid.length > 0 && s.rb !== s.ra) cls.push('is-rb');
+      if (s.isCrit && d.value >= 6) cls.push('is-crit');
+      if (s.isFumble && d.value === 1) cls.push('is-fumble');
+    }
+    return `
+      <div class="${cls.join(' ')}">
+        <span class="block text-[9px] opacity-70 truncate">${d.label} (${d.die})</span>
+        <span class="text-xl font-black">${d.value}</span>
+        ${!d.discardedByFear && d.value === s.ra ? `<span class="block text-[8px] font-black text-emerald-700 dark:text-emerald-400">RA</span>` : ''}
+        ${!d.discardedByFear && d.value === s.rb && s.rb !== s.ra ? `<span class="block text-[8px] font-black text-blue-700 dark:text-blue-400">RB</span>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  const fearChip = r.fearResult ? `
+    <div class="die-chip is-fear rounded-sm">
+      <span class="block text-[9px] font-bold">👁 MEDO (${r.fearResult.die})</span>
+      <span class="text-xl font-black">${r.fearResult.value}</span>
+      <span class="block text-[8px] font-black">${r.overcameFear ? 'VENCIDO!' : r.fearResult.surrendered ? 'SOMADO' : 'DESCARTA ≤'}</span>
+    </div>
+  ` : '';
+
+  const verdictBadge = s.isFumble
+    ? `<span class="font-mono text-xs font-black px-2 py-1 bg-red-800 text-white rounded-sm">💀 FALHA CRÍTICA${r.weapon && !r.weapon.reliable ? ' — ARMA TRAVOU/QUEBROU!' : ''}</span>`
+    : s.isCrit
+      ? `<span class="font-mono text-xs font-black px-2 py-1 bg-emerald-700 text-white rounded-sm">★ SUCESSO CRÍTICO!</span>`
+      : s.passed
+        ? `<span class="font-mono text-xs font-black px-2 py-1 bg-emerald-700 text-white rounded-sm">✓ SUCESSO (vs DT ${r.dt})</span>`
+        : `<span class="font-mono text-xs font-black px-2 py-1 bg-red-800 text-white rounded-sm">✕ FALHA (vs DT ${r.dt})</span>`;
+
+  box.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-baseline gap-2">
+        <span class="font-mono text-3xl font-black">${s.total}</span>
+        <span class="font-mono text-xs opacity-75">RA: <b>${s.ra}</b> | RB: <b>${s.rb}</b>${r.flatMod ? ` | Mod: ${r.flatMod > 0 ? '+' : ''}${r.flatMod}` : ''}</span>
+      </div>
+      ${verdictBadge}
+    </div>
+    <div class="flex flex-wrap gap-2">${chips}${fearChip}</div>
+    ${s.damageText ? `<div class="p-2 bg-red-800 text-white font-mono text-xs font-black rounded-sm">⚔ ${s.damageText}</div>` : ''}
+    ${r.overcameFear ? `<div class="p-2 bg-emerald-700 text-white font-mono text-xs font-bold rounded-sm">👁 Você VENCEU O PAVOR! O Dado de Medo foi removido da ficha.</div>` : ''}
+    <div class="flex flex-wrap gap-1.5 pt-2 border-t border-current/25">
+      ${r.fearResult && !r.overcameFear && !r.fearResult.surrendered ? `
+        <button onclick="surrenderToFear()" class="btn-accent-fear px-2.5 py-1 text-[10px] rounded-sm">👁 Entregar-se ao Medo (-5 PC, soma +${r.fearResult.value})</button>
+      ` : ''}
+      <button onclick="rerollWithWillpower()" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">★ Refazer (1 Vontade)</button>
+      ${state.estilo === 'tatico' ? `
+        <button onclick="tacticalNudge(1)" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">Tático +1 (-1 PC)</button>
+        <button onclick="tacticalNudge(-1)" class="btn-accent-pc px-2 py-1 text-[10px] rounded-sm">Tático -1 (-1 PC)</button>
+      ` : ''}
+    </div>
+  `;
+}
+
+function surrenderToFear() {
+  if (!lastRollResult || !lastRollResult.fearResult) return;
+  if (state.pcCurrent < 5) {
+    showToast('PC insuficiente (precisa de 5 PC para Entregar-se ao Medo).');
+    return;
+  }
+  state.pcCurrent -= 5;
+  lastRollResult.fearResult.surrendered = true;
+  lastRollResult.rolls.forEach(d => { d.discardedByFear = false; });
+  saveAndRender();
+  computeAndRenderRollResult();
+  showToast('Entregou-se ao Medo (-5 PC): Dado de Medo somado ao total!');
+}
+
+function rerollWithWillpower() {
+  if (state.willpower < 1) {
+    showToast('Sem Marcadores de Vontade disponíveis!');
+    return;
+  }
+  state.willpower -= 1;
+  saveAndRender();
+  executeDeclinioRoll();
+  showToast('1 Marcador de Vontade gasto para refazer o teste!');
+}
+
+function tacticalNudge(delta) {
+  if (!lastRollResult) return;
+  if (state.pcCurrent < 1) {
+    showToast('PC insuficiente para Analisar Probabilidades (1 PC).');
+    return;
+  }
+  state.pcCurrent -= 1;
+  lastRollResult.flatMod += delta;
+  saveAndRender();
+  computeAndRenderRollResult();
+  showToast(`Analisar Probabilidades (-1 PC): resultado ajustado em ${delta > 0 ? '+1' : '-1'}.`);
+}
+
+function pushRollToHistory() {
+  if (!lastRollResult) return;
+  const s = computeRollSummary(lastRollResult);
+  const label = lastRollResult.rolls.map(r => `${r.label}:${r.value}`).join(' + ');
+  rollHistory.unshift({
+    time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+    total: s.total,
+    ra: s.ra,
+    rb: s.rb,
+    label,
+    tag: s.isCrit ? 'CRÍTICO' : s.isFumble ? 'FALHA CRÍTICA' : (s.passed ? 'SUCESSO' : 'FALHA')
+  });
+  rollHistory = rollHistory.slice(0, 8);
+  renderRollHistory();
+}
+
+function renderRollHistory() {
+  const el = document.getElementById('roller-history-list');
+  if (!el) return;
+  if (rollHistory.length === 0) {
+    el.innerHTML = `<span class="opacity-60">Nenhuma rolagem nesta sessão.</span>`;
+    return;
+  }
+  el.innerHTML = rollHistory.map(h => `
+    <div class="flex items-center justify-between gap-2 px-2 py-1 dossier-card rounded-sm">
+      <span class="truncate"><span class="opacity-60">[${h.time}]</span> ${h.label}</span>
+      <span class="shrink-0 font-black">${h.total} <span class="opacity-70">(RA ${h.ra}/RB ${h.rb})</span> • ${h.tag}</span>
+    </div>
+  `).join('');
+}
+
+function clearRollHistory() {
+  rollHistory = [];
+  renderRollHistory();
+}
+
+function attackWithWeapon(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  let skillId = 'armas_brancas';
+  if (item.cat === 'ranged') skillId = 'armas_fogo';
+  else if (item.cat === 'explosives') skillId = 'explosivos';
+  else if (item.catalogId === 'soco_ingles') skillId = 'briga';
+
+  openRollerModal({
+    attr: 'corpo',
+    skillId,
+    dt: 7,
+    weapon: item,
+    title: `Ataque com ${item.name} (${item.damage})`
+  });
+}
+
+function rollDodge() {
+  const stats = getDerivedStats();
+  if (!state.reactionUsed) {
+    state.reactionUsed = true;
+    saveAndRender();
+  }
+  openRollerModal({
+    attr: 'corpo',
+    skillId: 'reflexos',
+    dt: stats.guarda + 1,
+    title: `Esquiva (Reação) — Substitui Guarda (${stats.guarda}) se for maior`
+  });
+}
+
+// =============================================================================
+// 10. SCENE SUBSYSTEMS (PÁG. 03: EQUILÍBRIO, FURTIVIDADE, FECHADURAS, HACKING)
+// =============================================================================
+function renderSceneTools() {
+  if (!state) return;
+  renderBalanceUI();
+  renderStealthUI();
+  renderLockpickUI();
+  renderHackingUI();
+}
+
+// --- 10.1 EQUILÍBRIO ---
+function renderBalanceUI() {
+  const athDie = getSkillDie('atletismo');
+  const maxPool = getBalanceDiceCount(athDie);
+  if (balanceState.poolLeft === null) balanceState.poolLeft = maxPool;
+
+  document.getElementById('sub-balance-pool-badge').textContent = `${balanceState.poolLeft} / ${maxPool} d4 (${athDie})`;
+  const ui = document.getElementById('balance-ui');
+
+  if (balanceState.d1 === null) {
+    ui.innerHTML = `<p class="text-xs opacity-75 text-center py-3">Clique em <b>Rolar 2d10</b> para iniciar um teste de Equilíbrio.</p>`;
+    return;
+  }
+
+  const diff = Math.abs(balanceState.d1 - balanceState.d2);
+  const balanced = diff <= 1;
+  ui.innerHTML = `
+    <div class="flex items-center justify-around gap-3 mb-2">
+      <div class="text-center">
+        <span class="block font-mono text-[10px] opacity-70">Dado 1 (d10)</span>
+        <span class="font-mono text-3xl font-black">${balanceState.d1}</span>
+        ${!balanced && balanceState.poolLeft > 0 ? `<button onclick="spendBalanceDie(1)" class="block mx-auto mt-1 btn-tactical px-2 py-0.5 text-[10px] rounded-sm">+1d4 aqui</button>` : ''}
+      </div>
+      <div class="text-center">
+        <span class="font-mono text-xs font-black px-2 py-1 rounded-sm ${balanced ? 'bg-emerald-700 text-white' : 'bg-red-800 text-white'}">
+          ${balanced ? '✓ EQUILIBRADO' : `⚠ CAINDO (Dif: ${diff})`}
+        </span>
+      </div>
+      <div class="text-center">
+        <span class="block font-mono text-[10px] opacity-70">Dado 2 (d10)</span>
+        <span class="font-mono text-3xl font-black">${balanceState.d2}</span>
+        ${!balanced && balanceState.poolLeft > 0 ? `<button onclick="spendBalanceDie(2)" class="block mx-auto mt-1 btn-tactical px-2 py-0.5 text-[10px] rounded-sm">+1d4 aqui</button>` : ''}
+      </div>
+    </div>
+    ${balanceState.history.length ? `<div class="text-[10px] font-mono opacity-75 pt-1.5 border-t border-current/20">${balanceState.history.join(' • ')}</div>` : ''}
+  `;
+}
+
+function rollBalanceTest() {
+  const maxPool = getBalanceDiceCount(getSkillDie('atletismo'));
+  if (balanceState.poolLeft === null) balanceState.poolLeft = maxPool;
+  balanceState.d1 = rollDie(10);
+  balanceState.d2 = rollDie(10);
+  balanceState.history = [`2d10 → ${balanceState.d1} e ${balanceState.d2}`];
+  renderBalanceUI();
+}
+
+function spendBalanceDie(which) {
+  if (balanceState.poolLeft <= 0) return;
+  const add = rollDie(4);
+  balanceState.poolLeft -= 1;
+  if (which === 1) balanceState.d1 += add;
+  else balanceState.d2 += add;
+  balanceState.history.push(`+1d4 (${add}) no D${which}`);
+  renderBalanceUI();
+}
+
+function resetBalancePool() {
+  balanceState = { d1: null, d2: null, poolLeft: getBalanceDiceCount(getSkillDie('atletismo')), history: [] };
+  renderBalanceUI();
+  showToast('Reserva de Dados de Equilíbrio restaurada!');
+}
+
+// --- 10.2 FURTIVIDADE ---
+function renderStealthUI() {
+  const furtDie = getSkillDie('furtividade');
+  document.getElementById('sub-stealth-die-badge').textContent = `Furtividade ${furtDie}`;
+  const ui = document.getElementById('stealth-ui');
+  const coords = state.stealthCoords || [];
+
+  ui.innerHTML = `
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      ${coords.length === 0
+        ? `<span class="text-xs opacity-70 italic">Sem Coordenadas ativas (descoberto ou fora de cena).</span>`
+        : coords.map((val, i) => `
+          <div class="die-chip is-ra rounded-sm flex items-center gap-2">
+            <span class="text-lg font-black">${val}</span>
+            <button onclick="removeStealthCoord(${i})" class="text-[10px] font-black text-red-700 dark:text-red-400" title="Gastar/Perder esta Coordenada">✕</button>
+          </div>
+        `).join('')}
+    </div>
+    <div class="flex items-center gap-1.5 pt-2 border-t border-current/20">
+      <input type="number" id="guard-perception-input" min="1" max="12" placeholder="Nº do Vigia" class="dossier-input w-28 px-2 py-1 text-xs font-mono rounded-sm" />
+      <button onclick="checkGuardPerception()" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">Testar Percepção do Vigia</button>
+    </div>
+  `;
+}
+
+function startStealthScene() {
+  const attrs = getFinalAttributes();
+  const cDie = dieMax(attrs.corpo);
+  const fDie = dieMax(getSkillDie('furtividade'));
+  state.stealthCoords = [rollDie(cDie), rollDie(fDie)];
+  saveAndRender();
+  showToast(`Coordenadas de Furtividade geradas: ${state.stealthCoords.join(' e ')}`);
+}
+
+function reinforceStealth() {
+  if (state.stealthCoords.length >= 3) {
+    showToast('Limite máximo de 3 Coordenadas simultâneas atingido!');
+    return;
+  }
+  const fDie = dieMax(getSkillDie('furtividade'));
+  const n = rollDie(fDie);
+  state.stealthCoords.push(n);
+  saveAndRender();
+  showToast(`Ocultação reforçada! Nova Coordenada: ${n}`);
+}
+
+function removeStealthCoord(idx) {
+  state.stealthCoords.splice(idx, 1);
+  saveAndRender();
+}
+
+function clearStealth() {
+  state.stealthCoords = [];
+  saveAndRender();
+}
+
+function checkGuardPerception() {
+  const val = parseInt(document.getElementById('guard-perception-input')?.value, 10);
+  if (!val) return;
+  const idx = state.stealthCoords.indexOf(val);
+  if (idx !== -1) {
+    state.stealthCoords.splice(idx, 1);
+    saveAndRender();
+    showToast(state.stealthCoords.length === 0
+      ? `⚠ Vigia tirou ${val}! Última coordenada perdida — VOCÊ FOI DESCOBERTO!`
+      : `⚠ Vigia tirou ${val}! Você perdeu essa Coordenada.`);
+  } else {
+    showToast(`✓ Vigia tirou ${val} — você permanece oculto!`);
+  }
+}
+
+// --- 10.3 DESTRANCAR FECHADURAS (CRIME) ---
+function renderLockpickUI() {
+  const crimeDie = getSkillDie('crime');
+  const attemptsPerRound = getLockpickAttempts(crimeDie);
+  const hasOuvido = hasArchAbility('ouvido_absoluto');
+
+  document.getElementById('sub-lock-attempts-badge').textContent = `${attemptsPerRound} tent./rodada (Crime ${crimeDie})`;
+  document.getElementById('sub-lock-ouvido-note').textContent = hasOuvido ? '★ Ouvido Absoluto ativo ("Certo na posição errada").' : '';
+
+  const ui = document.getElementById('lockpick-ui');
+  if (!lockState) {
+    ui.innerHTML = `
+      <div class="grid grid-cols-2 gap-2 mb-2.5">
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase opacity-75 mb-1">Complexidade</label>
+          <select id="lock-dice-select" class="dossier-input w-full px-2 py-1 text-xs font-mono rounded-sm">
+            <option value="3-6">3d6 (Comum)</option>
+            <option value="3-8">3d8 (Reforçada)</option>
+            <option value="4-6">4d6 (Cofre Simples)</option>
+            <option value="4-8">4d8 (Alta Segurança)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase opacity-75 mb-1">Estado da Tranca</label>
+          <select id="lock-dur-select" class="dossier-input w-full px-2 py-1 text-xs font-mono rounded-sm">
+            ${LOCK_DURABILITIES.map(d => `<option value="${d.defaultMax}">${d.name} (${d.min}–${d.max} tent.)</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <button onclick="startLockpick()" class="btn-tactical-solid w-full py-2 text-xs rounded-sm">🔓 Gerar Fechadura Oculta</button>
+    `;
+    return;
+  }
+
+  const ended = lockState.won || lockState.jammed;
+  ui.innerHTML = `
+    <div class="flex items-center justify-between text-[11px] font-mono mb-2">
+      <span>Tentativas: <b>${lockState.attemptsUsed}/${lockState.maxAttempts}</b> (${lockState.count}d${lockState.sides})</span>
+      <button onclick="resetLockpick()" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">Nova Tranca</button>
+    </div>
+    ${!ended ? `
+      <div class="flex items-center gap-1.5 mb-2 flex-wrap">
+        ${lockState.secret.map((_, i) => `
+          <input type="number" id="lock-guess-${i}" min="1" max="${lockState.sides}" value="${lockState.lastGuess[i] || 1}" class="dossier-input w-12 py-1 text-center font-mono text-sm font-black rounded-sm" />
+        `).join('')}
+        <button onclick="submitLockGuess()" class="btn-tactical-solid px-3 py-1.5 text-xs rounded-sm flex-1">Testar</button>
+      </div>
+    ` : `
+      <div class="p-2 mb-2 rounded-sm font-mono text-xs font-black text-white ${lockState.won ? 'bg-emerald-700' : 'bg-red-800'}">
+        ${lockState.won ? '🔓 FECHADURA DESTRANCADA!' : `✕ MECANISMO EMPERROU! Senha era: ${lockState.secret.join('–')}`}
+      </div>
+    `}
+    <div class="space-y-1 max-h-32 overflow-y-auto">
+      ${lockState.log.map(entry => `
+        <div class="flex items-center gap-1 font-mono text-[10px]">
+          <span class="opacity-60">#${entry.num}</span>
+          ${entry.pins.map(p => `<span class="px-1.5 py-0.5 border rounded-sm font-bold ${p.cls}">${p.val}: ${p.label}</span>`).join('')}
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function startLockpick() {
+  const [cnt, sides] = (document.getElementById('lock-dice-select')?.value || '3-6').split('-').map(Number);
+  const maxAttempts = parseInt(document.getElementById('lock-dur-select')?.value, 10) || 10;
+  const secret = Array.from({ length: cnt }, () => rollDie(sides));
+  lockState = { count: cnt, sides, secret, maxAttempts, attemptsUsed: 0, lastGuess: Array(cnt).fill(1), log: [], won: false, jammed: false };
+  renderLockpickUI();
+}
+
+function submitLockGuess() {
+  if (!lockState || lockState.won || lockState.jammed) return;
+  const hasOuvido = hasArchAbility('ouvido_absoluto');
+  const guess = lockState.secret.map((_, i) => parseInt(document.getElementById(`lock-guess-${i}`)?.value, 10) || 1);
+  lockState.lastGuess = guess;
+  lockState.attemptsUsed++;
+
+  let exactCount = 0;
+  const pins = guess.map((g, i) => {
+    const s = lockState.secret[i];
+    if (g === s) {
+      exactCount++;
+      return { val: g, label: 'Exato', cls: 'pin-exact' };
+    }
+    if (hasOuvido && lockState.secret.includes(g)) {
+      return { val: g, label: 'Pos. Errada', cls: 'pin-misplaced' };
+    }
+    return g > s
+      ? { val: g, label: 'Alto', cls: 'pin-high' }
+      : { val: g, label: 'Baixo', cls: 'pin-low' };
+  });
+
+  lockState.log.unshift({ num: lockState.attemptsUsed, pins });
+  if (exactCount === lockState.secret.length) lockState.won = true;
+  else if (lockState.attemptsUsed >= lockState.maxAttempts) lockState.jammed = true;
+  renderLockpickUI();
+}
+
+function resetLockpick() {
+  lockState = null;
+  renderLockpickUI();
+}
+
+// --- 10.4 HACKING (TECNOLOGIA) & EXPLOSIVOS ---
+function renderHackingUI() {
+  const techDie = getSkillDie('tecnologia');
+  const explDie = getSkillDie('explosivos');
+  const crimeDie = getSkillDie('crime');
+  const hasMaoLeve = hasArchAbility('mao_leve');
+  const techAtt = getHackingAttempts(techDie);
+  const explAtt = getExplosivesAttempts(hasMaoLeve && dieMax(crimeDie) > dieMax(explDie) ? crimeDie : explDie);
+
+  document.getElementById('sub-hack-attempts-badge').textContent = `Tech: ${techAtt}/chave | Expl: ${explAtt}/chave`;
+
+  const ui = document.getElementById('hacking-ui');
+  if (!hackState) {
+    ui.innerHTML = `
+      <div class="mb-2.5">
+        <label class="block font-mono text-[10px] font-bold uppercase opacity-75 mb-1">Modo / Nível de Segurança</label>
+        <select id="hack-mode-select" class="dossier-input w-full px-2 py-1 text-xs font-mono rounded-sm">
+          <option value="1">Hacking Nível 1 (2 Chaves, d4–d8)</option>
+          <option value="2">Hacking Nível 2 (2 Chaves, d6–d10)</option>
+          <option value="3" selected>Hacking Nível 3 (3 Chaves, Antihacking na 3ª)</option>
+          <option value="4">Hacking Nível 4 (4 Chaves, Antihacking 3ª–4ª)</option>
+          <option value="5">Hacking Nível 5 (5 Chaves, 2 Antihacking 3ª–5ª)</option>
+          <option value="defuse">💣 Desarmar Explosivo (Nível 3, -1 tent./chave)</option>
+          <option value="arm">💣 Armar Explosivo (1 Chave de 4 dados, sem Anti)</option>
+        </select>
+      </div>
+      <button onclick="startHacking()" class="btn-tactical-solid w-full py-2 text-xs rounded-sm">💻 Iniciar Sequência</button>
+    `;
+    return;
+  }
+
+  const ended = hackState.won || hackState.locked;
+  ui.innerHTML = `
+    <div class="flex items-center justify-between text-[11px] font-mono mb-2">
+      <span>Chave <b>${hackState.currentKey}/${hackState.totalKeys}</b> • Tent.: <b>${hackState.attemptsUsed}/${hackState.maxAttempts}</b>${hackState.antiValues.length ? ` • 🛡 Anti (${hackState.antiValues.length}x d${hackState.antiDie})` : ''}</span>
+      <button onclick="resetHacking()" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">Reset</button>
+    </div>
+    <div class="font-mono text-[10px] opacity-75 mb-2">Dados desta chave: <b>${hackState.diceSizes.map(d => 'd' + d).join(', ')}</b></div>
+    ${!ended ? `
+      <div class="flex items-center gap-1.5 mb-2 flex-wrap">
+        ${hackState.diceSizes.map((sides, i) => `
+          <input type="number" id="hack-guess-${i}" min="1" max="${sides}" value="${hackState.lastGuess[i] || 1}" class="dossier-input w-12 py-1 text-center font-mono text-sm font-black rounded-sm" title="d${sides}" />
+        `).join('')}
+        <button onclick="submitHackGuess()" class="btn-tactical-solid px-3 py-1.5 text-xs rounded-sm flex-1">Enviar</button>
+      </div>
+    ` : `
+      <div class="p-2 mb-2 rounded-sm font-mono text-xs font-black text-white ${hackState.won ? 'bg-emerald-700' : 'bg-red-800'}">
+        ${hackState.won
+          ? (hackState.mode === 'defuse' ? '✓ EXPLOSIVO DESARMADO!' : hackState.mode === 'arm' ? '✓ EXPLOSIVO ARMADO!' : '✓ SISTEMA INVADIDO COM SUCESSO!')
+          : (hackState.mode === 'defuse' || hackState.mode === 'arm' ? '💥 DETONAÇÃO! Tentativas esgotadas!' : '🚨 SISTEMA TRAVADO / ALARME DISPARADO!')}
+      </div>
+    `}
+    <div class="space-y-1 max-h-32 overflow-y-auto">
+      ${hackState.log.map(entry => entry.antiTriggered
+        ? `<div class="p-1 bg-red-800 text-white font-mono text-[10px] font-bold rounded-sm">⚠ #${entry.num} ANTIHACKING ACIONADO (${entry.hitVal})! Combinação rerrolada!</div>`
+        : `<div class="flex items-center gap-1 font-mono text-[10px] flex-wrap"><span class="opacity-60">#${entry.num}</span>${entry.pins.map(p => `<span class="px-1.5 py-0.5 border rounded-sm font-bold ${p.cls}">${p.val}: ${p.label}</span>`).join('')}</div>`
+      ).join('')}
+    </div>
+  `;
+}
+
+function generateHackKey(mode, keyNum) {
+  if (mode === 'arm') {
+    const diceSizes = [6, 6, 8, 8];
+    return { diceSizes, secret: diceSizes.map(rollDie), antiDie: 0, antiValues: [] };
+  }
+  const lvl = mode === 'defuse' ? HACKING_LEVELS[3] : HACKING_LEVELS[Number(mode)];
+  const count = (mode === '5' && keyNum >= 4) ? 4 : (keyNum >= 3 && lvl.diceCount[1] === 4 ? 4 : lvl.diceCount[0]);
+  const diceSizes = [];
+  let topUsed = 0;
+  for (let i = 0; i < count; i++) {
+    let pick = lvl.diceRange[Math.floor(Math.random() * lvl.diceRange.length)];
+    if (pick === lvl.topDie) {
+      if (topUsed >= lvl.maxTop) pick = lvl.diceRange[0];
+      else topUsed++;
+    }
+    diceSizes.push(pick);
+  }
+  const secret = diceSizes.map(rollDie);
+  let antiDie = 0;
+  let antiValues = [];
+  if (keyNum >= lvl.antiFrom && lvl.antiCount > 0) {
+    const sorted = [...diceSizes].sort((a, b) => b - a);
+    antiDie = sorted[1] || sorted[0];
+    antiValues = Array.from({ length: lvl.antiCount }, () => rollDie(antiDie));
+  }
+  return { diceSizes, secret, antiDie, antiValues };
+}
+
+function startHacking() {
+  const mode = document.getElementById('hack-mode-select')?.value || '3';
+  const techDie = getSkillDie('tecnologia');
+  const explDie = getSkillDie('explosivos');
+  const crimeDie = getSkillDie('crime');
+  const hasMaoLeve = hasArchAbility('mao_leve');
+
+  const totalKeys = mode === 'arm' ? 1 : (mode === 'defuse' ? 3 : HACKING_LEVELS[Number(mode)].keys);
+  const maxAttempts = (mode === 'defuse' || mode === 'arm')
+    ? getExplosivesAttempts(hasMaoLeve && dieMax(crimeDie) > dieMax(explDie) ? crimeDie : explDie)
+    : getHackingAttempts(techDie);
+
+  const keyData = generateHackKey(mode, 1);
+  hackState = {
+    mode,
+    totalKeys,
+    currentKey: 1,
+    maxAttempts,
+    attemptsUsed: 0,
+    ...keyData,
+    lastGuess: Array(keyData.diceSizes.length).fill(1),
+    log: [],
+    won: false,
+    locked: false
+  };
+  renderHackingUI();
+}
+
+function submitHackGuess() {
+  if (!hackState || hackState.won || hackState.locked) return;
+  const guess = hackState.diceSizes.map((_, i) => parseInt(document.getElementById(`hack-guess-${i}`)?.value, 10) || 1);
+  hackState.lastGuess = guess;
+  hackState.attemptsUsed++;
+
+  // Verifica Antihacking (p. 33)
+  const hitAnti = guess.find(g => hackState.antiValues.includes(g));
+  if (hitAnti !== undefined) {
+    hackState.log.unshift({ num: hackState.attemptsUsed, antiTriggered: true, hitVal: hitAnti });
+    if (hackState.attemptsUsed >= hackState.maxAttempts) {
+      hackState.locked = true;
+    } else {
+      // Rerrola combinação e novo Antihacking
+      hackState.secret = hackState.diceSizes.map(rollDie);
+      hackState.antiValues = hackState.antiValues.map(() => rollDie(hackState.antiDie));
+    }
+    renderHackingUI();
+    return;
+  }
+
+  let exactCount = 0;
+  const pins = guess.map((g, i) => {
+    const s = hackState.secret[i];
+    if (g === s) {
+      exactCount++;
+      return { val: g, label: 'Exato', cls: 'pin-exact' };
+    }
+    return g > s
+      ? { val: g, label: 'Alto', cls: 'pin-high' }
+      : { val: g, label: 'Baixo', cls: 'pin-low' };
+  });
+
+  hackState.log.unshift({ num: hackState.attemptsUsed, pins });
+
+  if (exactCount === hackState.secret.length) {
+    if (hackState.currentKey >= hackState.totalKeys) {
+      hackState.won = true;
+    } else {
+      hackState.currentKey++;
+      hackState.attemptsUsed = 0;
+      const nextKey = generateHackKey(hackState.mode, hackState.currentKey);
+      Object.assign(hackState, nextKey);
+      hackState.lastGuess = Array(nextKey.diceSizes.length).fill(1);
+      hackState.log = [];
+      showToast(`Chave ${hackState.currentKey - 1} quebrada! Avançando para Chave ${hackState.currentKey}.`);
+    }
+  } else if (hackState.attemptsUsed >= hackState.maxAttempts) {
+    hackState.locked = true;
+  }
+
+  renderHackingUI();
+}
+
+function resetHacking() {
+  hackState = null;
+  renderHackingUI();
+}
+
+// =============================================================================
+// 11. SHEET INTERACTIONS, STRESS TABLES & RESTS
+// =============================================================================
+function updateField(field, value) {
+  state[field] = value;
+  syncActiveCharacterToLibrary();
+  if (field === 'name') {
+    document.getElementById('p2-char-name').textContent = (value || 'SEM NOME').toUpperCase();
+  }
+}
+
+function changeTipo(tipoId) {
+  state.tipo = tipoId;
+  state.tipoSkillChoices = { d6: [], d8: [], d10: [] };
+  const stats = getDerivedStats();
+  state.pvCurrent = stats.pvMax;
+  state.pcCurrent = stats.pcMax;
+  saveAndRender();
+}
+
+function changeEstilo(estiloId) {
+  state.estilo = estiloId;
+  saveAndRender();
+}
+
+function changeArquetipo(archId) {
+  state.arquetipo = archId;
+  state.archAbilities = { lv1: '', lv3: '', lv7: '', lv11: '' };
+  saveAndRender();
+}
+
+function changeLevel(delta) {
+  const next = Math.max(1, Math.min(12, state.level + delta));
+  if (next === state.level) return;
+  const oldStats = getDerivedStats();
+  state.level = next;
+  const newStats = getDerivedStats();
+  if (newStats.pvMax > oldStats.pvMax) state.pvCurrent += (newStats.pvMax - oldStats.pvMax);
+  if (newStats.pcMax > oldStats.pcMax) state.pcCurrent += (newStats.pcMax - oldStats.pcMax);
+  state.pvCurrent = Math.min(state.pvCurrent, newStats.pvMax);
+  state.pcCurrent = Math.min(state.pcCurrent, newStats.pcMax);
+  saveAndRender();
+}
+
+function toggleFreeMode() {
+  state.freeMode = !state.freeMode;
+  saveAndRender();
+}
+
+function setBaseAttribute(attr, die) {
+  state.baseAttributes[attr] = die;
+  saveAndRender();
+}
+
+function adjustAttrDelta(attr, delta) {
+  state.attrDeltas[attr] = (state.attrDeltas[attr] || 0) + delta;
+  saveAndRender();
+}
+
+function adjustResource(res, delta) {
+  const stats = getDerivedStats();
+  const max = res === 'pvCurrent' ? stats.pvMax : stats.pcMax;
+  const prev = state[res];
+  const rawNext = prev + delta;
+  state[res] = Math.max(0, Math.min(max, rawNext));
+
+  if (res === 'pvCurrent' && prev > 0 && rawNext <= 0) {
+    state.dyingExcess = Math.abs(rawNext);
+    state.dyingRounds = 0;
+    if (!state.conditions.includes('morrendo')) state.conditions.push('morrendo');
+    if (!state.conditions.includes('inconsciente')) state.conditions.push('inconsciente');
+    showToast(`☠ 0 PV! Morrendo (DT ${12 + state.dyingExcess}). Aplique Colapso Mental na barra de Estresse!`);
+  } else if (res === 'pvCurrent' && state.pvCurrent > 0) {
+    state.conditions = state.conditions.filter(c => c !== 'morrendo');
+  }
+  saveAndRender();
+}
+
+function setResource(res, val) {
+  const num = parseInt(val, 10);
+  if (isNaN(num)) return;
+  const stats = getDerivedStats();
+  const max = res === 'pvCurrent' ? stats.pvMax : stats.pcMax;
+  state[res] = Math.max(0, Math.min(max, num));
+  if (res === 'pvCurrent' && state[res] > 0) {
+    state.conditions = state.conditions.filter(c => c !== 'morrendo');
+  }
+  syncActiveCharacterToLibrary();
+  renderSheet();
+}
+
+function toggleDyingRound(r) {
+  state.dyingRounds = state.dyingRounds === r ? r - 1 : r;
+  if (state.dyingRounds >= 3) {
+    showToast('☠ 3ª rodada concluída sem estabilização — o sobrevivente não resistiu.');
+  }
+  saveAndRender();
+}
+
+function setDyingExcess(val) {
+  state.dyingExcess = Math.max(0, parseInt(val, 10) || 0);
+  document.getElementById('dying-dt-badge').textContent = `DT ${12 + state.dyingExcess}`;
+  syncActiveCharacterToLibrary();
+}
+
+function stabilizeSurvivor() {
+  state.pvCurrent = Math.max(1, state.pvCurrent);
+  state.dyingRounds = 0;
+  state.dyingExcess = 0;
+  state.conditions = state.conditions.filter(c => c !== 'morrendo');
+  saveAndRender();
+  showToast('✚ Sobrevivente estabilizado com 1 PV (permanece Inconsciente).');
+}
+
+function toggleCover(type) {
+  state.cover = state.cover === type ? 'none' : type;
+  saveAndRender();
+}
+
+function toggleReaction() {
+  state.reactionUsed = !state.reactionUsed;
+  saveAndRender();
+}
+
+function setFearDie(die) {
+  state.fearDie = die;
+  saveAndRender();
+  showToast(die ? `👁 Dado de Medo (${die}) ativado!` : 'Dado de Medo desativado.');
+}
+
+function rollTempStress() {
+  const r = rollDie(10);
+  const entry = TEMP_STRESS_TABLE[r - 1];
+  if (entry.activatesFear) {
+    state.fearDie = state.fearDie || 'd6';
+    state.tempStressEffect = `${r}. ${entry.title} (Dado de Medo ativado)`;
+  } else if (entry.immediateEffect === 'pv') {
+    const loss = rollDie(4);
+    adjustResource('pvCurrent', -loss);
+    state.tempStressEffect = `${r}. ${entry.title}: perdeu ${loss} PV.`;
+  } else if (entry.immediateEffect === 'pc') {
+    const loss = rollDie(4);
+    adjustResource('pcCurrent', -loss);
+    state.tempStressEffect = `${r}. ${entry.title}: perdeu ${loss} PC.`;
+  } else if (entry.immediateEffect === 'will') {
+    state.willpower = Math.max(0, state.willpower - 1);
+    state.tempStressEffect = `${r}. ${entry.title}`;
+  } else if (r === 10) {
+    state.tempStressEffect = '';
+    showToast('🎲 1d10 = 10: Nada! Você engoliu o pavor e seguiu em frente.');
+    saveAndRender();
+    return;
+  } else {
+    state.tempStressEffect = `${r}. ${entry.title} — ${entry.desc}`;
+  }
+  saveAndRender();
+  showToast(`🎲 Estresse Temp. (1d10 = ${r}): ${entry.title}`);
+}
+
+function clearTempStress() {
+  state.tempStressEffect = '';
+  saveAndRender();
+}
+
+function rollPermStress() {
+  const r = rollDie(10);
+  const entry = PERM_STRESS_TABLE[r - 1];
+  if (r === 10) {
+    showToast('🎲 1d10 = 10: Nada! Sua mente suportou sem sequela permanente desta vez.');
+    return;
+  }
+  const emptyIdx = state.permanentStress.findIndex(s => !s || s.trim() === '');
+  if (emptyIdx === -1) {
+    showToast(`☠ 5ª Sequela (${entry.label})! O sobrevivente tornou-se INJOGÁVEL.`);
+    return;
+  }
+  state.permanentStress[emptyIdx] = entry.label;
+  saveAndRender();
+  showToast(`🎲 Sequela Permanente (1d10 = ${r}) anotada no slot 0${emptyIdx + 1}: ${entry.label}`);
+}
+
+function spendPC(amount, label) {
+  if (state.pcCurrent < amount) {
+    showToast(`PC insuficiente para ${label} (precisa de ${amount} PC).`);
+    return;
+  }
+  state.pcCurrent -= amount;
+  saveAndRender();
+  showToast(`${label}: -${amount} PC gastos.`);
+}
+
+function addStress(amount, label) {
+  state.stress = Math.min(6, state.stress + amount);
+  if (hasArchAbility('alimentado_caos')) {
+    const stats = getDerivedStats();
+    state.pcCurrent = Math.min(stats.pcMax, state.pcCurrent + amount * 2);
+    showToast(`${label}: +${amount} Estresse (+${amount * 2} PC por Alimentado Pelo Caos!).`);
+  } else {
+    showToast(`${label}: +${amount} Marcador(es) de Estresse.`);
+  }
+  if (state.stress >= 6) {
+    showToast('⚠ 6º Marcador de Estresse atingido! Acione o Colapso Mental.');
+  }
+  saveAndRender();
+}
+
+function toggleStressPip(index) {
+  const prev = state.stress;
+  state.stress = state.stress === index ? index - 1 : index;
+  if (state.stress > prev && hasArchAbility('alimentado_caos')) {
+    const stats = getDerivedStats();
+    state.pcCurrent = Math.min(stats.pcMax, state.pcCurrent + (state.stress - prev) * 2);
+  }
+  if (state.stress >= 6) {
+    showToast('⚠ Barra de Estresse cheia (6/6)! Clique em "Colapso" para zerar e rolar Sequela.');
+  }
+  saveAndRender();
+}
+
+function triggerMentalCollapse() {
+  state.stress = 0;
+  saveAndRender();
+  rollPermStress();
+}
+
+function toggleWillPip(index) {
+  state.willpower = state.willpower === index ? index - 1 : index;
+  saveAndRender();
+}
+
+function spendWillpower(mode) {
+  if (state.willpower < 1) {
+    showToast('Você não possui Marcadores de Vontade disponíveis.');
+    return;
+  }
+  state.willpower -= 1;
+  if (mode === 'calm') {
+    if (state.fearDie) {
+      state.fearDie = '';
+      showToast('1 Vontade gasta: Dado de Medo removido!');
+    } else {
+      state.stress = Math.max(0, state.stress - 1);
+      showToast('1 Vontade gasta: -1 Marcador de Estresse removido.');
+    }
+  } else if (mode === 'reroll') {
+    showToast('1 Vontade gasta: Refaça todos os dados do teste.');
+  } else {
+    showToast('1 Vontade gasta: Impulso de Sobrevivente ativado!');
+  }
+  saveAndRender();
+}
+
+function toggleCondition(condId) {
+  if (state.conditions.includes(condId)) {
+    state.conditions = state.conditions.filter(c => c !== condId);
+  } else {
+    state.conditions.push(condId);
+    // Fome impõe Exausto automaticamente (p. 39)
+    if (condId === 'fome' && !state.conditions.includes('exausto')) {
+      state.conditions.push('exausto');
+    }
+  }
+  saveAndRender();
+}
+
+function toggleTipoSkillChoice(skillId, tier) {
+  const tipoObj = TIPOS[state.tipo];
+  if (!tipoObj) return;
+  const list = state.tipoSkillChoices[tier];
+  const exists = list.includes(skillId);
+
+  if (exists) {
+    state.tipoSkillChoices[tier] = list.filter(id => id !== skillId);
+  } else {
+    ['d6', 'd8', 'd10'].forEach(t => {
+      state.tipoSkillChoices[t] = state.tipoSkillChoices[t].filter(id => id !== skillId);
+    });
+    if (state.tipoSkillChoices[tier].length >= tipoObj.skillGrants[tier]) {
+      showToast(`Limite de perícias ${tier} do Tipo atingido (${tipoObj.skillGrants[tier]}).`);
+      return;
+    }
+    state.tipoSkillChoices[tier].push(skillId);
+  }
+  saveAndRender();
+}
+
+function adjustSkillDelta(skillId, delta) {
+  state.skillDeltas[skillId] = (state.skillDeltas[skillId] || 0) + delta;
+  saveAndRender();
+}
+
+function setPermanentStress(idx, val) {
+  state.permanentStress[idx] = val;
+  if (!val.trim().startsWith('4.') && !val.trim().startsWith('5.')) {
+    state.permanentStressTargets[idx] = '';
+  }
+  saveAndRender();
+}
+
+function setPermanentStressTarget(idx, targetId) {
+  state.permanentStressTargets[idx] = targetId;
+  saveAndRender();
+}
+
+function openAlertRestModal() {
+  const bonus = hasGenAbility('recuperacao_rapida') ? 6 : 4;
+  document.getElementById('alert-rest-vitals-desc').textContent = `Recupera +${bonus} PV e +${bonus} PC.`;
+  const modal = document.getElementById('alert-rest-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeAlertRestModal() {
+  const modal = document.getElementById('alert-rest-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function executeAlertRest(choice) {
+  const stats = getDerivedStats();
+  if (choice === 'vitals') {
+    const bonus = hasGenAbility('recuperacao_rapida') ? 6 : 4;
+    state.pvCurrent = Math.min(stats.pvMax, state.pvCurrent + bonus);
+    state.pcCurrent = Math.min(stats.pcMax, state.pcCurrent + bonus);
+    showToast(`Descanso Alerta: +${bonus} PV e +${bonus} PC recuperados.`);
+  } else {
+    if (state.tempStressEffect) {
+      state.tempStressEffect = '';
+      showToast('Descanso Alerta: Efeito de Estresse Temporário encerrado.');
+    } else {
+      state.stress = Math.max(0, state.stress - 1);
+      showToast('Descanso Alerta: -1 Marcador de Estresse removido.');
+    }
+  }
+  closeAlertRestModal();
+  saveAndRender();
+}
+
+function takeSafeRest() {
+  const stats = getDerivedStats();
+  state.pvCurrent = stats.pvMax;
+  state.pcCurrent = stats.pcMax;
+  state.stress = 0;
+  state.fearDie = '';
+  state.tempStressEffect = '';
+  state.reactionUsed = false;
+  state.conditions = state.conditions.filter(c => c !== 'exausto' && c !== 'hipotermia');
+  saveAndRender();
+  showToast('Descanso Seguro (8h): PV/PC no máximo, Estresse, Medo e Exaustão zerados!');
+}
+
+// =============================================================================
+// 12. CATALOG & INVENTORY ACTIONS
+// =============================================================================
+function openCatalogModal() {
+  const modal = document.getElementById('catalog-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  renderCatalogItems();
+}
+
+function closeCatalogModal() {
+  const modal = document.getElementById('catalog-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function setCatalogCategory(cat) {
+  currentCatalogCategory = cat;
+  document.querySelectorAll('#catalog-cat-tabs button').forEach(btn => {
+    btn.className = btn.dataset.cat === cat
+      ? 'btn-tactical-solid px-2.5 py-1 text-[11px] rounded-sm'
+      : 'btn-tactical px-2.5 py-1 text-[11px] rounded-sm';
+  });
+  renderCatalogItems();
+}
+
+function renderCatalogItems() {
+  const grid = document.getElementById('catalog-items-grid');
+  const query = (document.getElementById('catalog-search')?.value || '').trim().toLowerCase();
+  const list = CATALOG_ITEMS.filter(item => {
+    if (currentCatalogCategory !== 'all' && item.cat !== currentCatalogCategory) return false;
+    if (query && !`${item.name} ${item.desc} ${(item.props || []).join(' ')}`.toLowerCase().includes(query)) return false;
+    return true;
+  });
+
+  grid.innerHTML = list.map(item => `
+    <div class="dossier-card p-3 rounded-sm flex flex-col justify-between gap-2">
+      <div>
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="font-mono text-xs font-black uppercase">${item.name}</h4>
+          <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 border border-current">${item.slots} slot${item.slots === 1 ? '' : 's'}</span>
+        </div>
+        <div class="flex flex-wrap gap-1 my-1">
+          ${item.damage ? `<span class="font-mono text-[10px] px-1 bg-red-800 text-white font-bold">${item.damage}</span>` : ''}
+          ${(item.props || []).map(p => `<span class="font-mono text-[9px] px-1 border border-current opacity-80">${p}</span>`).join('')}
+        </div>
+        <p class="text-[11px] opacity-80 leading-snug">${item.desc}</p>
+      </div>
+      <div class="flex gap-1.5 pt-1">
+        <button onclick="addFromCatalog('${item.id}', 1)" class="btn-tactical-solid flex-1 py-1 text-[10px] rounded-sm">+ Adicionar</button>
+        ${item.stackable ? `<button onclick="addFromCatalog('${item.id}', 10)" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">+10</button>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
+function addFromCatalog(catalogId, qtyToAdd = 1) {
+  const tpl = CATALOG_ITEMS.find(i => i.id === catalogId);
+  if (!tpl) return;
+
+  if (tpl.stackable) {
+    const existing = state.inventory.find(i => i.catalogId === catalogId);
+    if (existing) {
+      existing.qty = (existing.qty || 1) + qtyToAdd;
+      saveAndRender();
+      showToast(`+${qtyToAdd} ${tpl.name} adicionado(s).`);
+      return;
+    }
+  }
+
+  const entry = {
+    uid: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    catalogId: tpl.id,
+    cat: tpl.cat,
+    name: tpl.name,
+    damage: tpl.damage || '',
+    slots: tpl.slots || 0,
+    qty: qtyToAdd,
+    range: tpl.range || '',
+    cap: tpl.cap || 0,
+    currentAmmo: tpl.cap || 0,
+    ammoType: tpl.ammoType || '',
+    ammoKey: tpl.ammoKey || '',
+    weightClass: tpl.weightClass || '',
+    reliable: !!tpl.reliable,
+    hasBurst: !!tpl.hasBurst,
+    isChainsaw: !!tpl.isChainsaw,
+    guardaBonus: tpl.guardaBonus || 0,
+    ppPerm: tpl.ppPerm || 0,
+    ppTempMax: tpl.ppTempMax || 0,
+    ppTempCurrent: tpl.ppTempMax || 0,
+    equipped: tpl.cat === 'armor',
+    maxUses: tpl.maxUses || 0,
+    usesLeft: tpl.maxUses || 0,
+    isMedkit: !!tpl.isMedkit,
+    isAdrenaline: !!tpl.isAdrenaline,
+    isConsumable: !!tpl.isConsumable,
+    isFood: !!tpl.isFood,
+    isWater: !!tpl.isWater,
+    isHolster: !!tpl.isHolster,
+    isSling: !!tpl.isSling,
+    hasToggle: !!tpl.hasToggle,
+    toggleOn: false,
+    toggleLabels: tpl.toggleLabels || [],
+    stackable: !!tpl.stackable,
+    stackSize: tpl.stackSize || 10,
+    props: tpl.props || [],
+    desc: tpl.desc || ''
+  };
+
+  state.inventory.push(entry);
+  saveAndRender();
+  showToast(`${tpl.name} adicionado ao inventário!`);
+}
+
+function openCustomItemModal() {
+  const modal = document.getElementById('custom-item-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeCustomItemModal() {
+  const modal = document.getElementById('custom-item-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function addCustomItem() {
+  const name = document.getElementById('custom-name').value.trim();
+  if (!name) {
+    showToast('Informe o nome do item.');
+    return;
+  }
+  state.inventory.push({
+    uid: 'cust_' + Date.now(),
+    catalogId: 'custom',
+    cat: 'supplies',
+    name,
+    slots: Math.max(0, parseInt(document.getElementById('custom-slots').value, 10) || 0),
+    qty: Math.max(1, parseInt(document.getElementById('custom-qty').value, 10) || 1),
+    stackable: document.getElementById('custom-stackable').checked,
+    stackSize: 10,
+    desc: document.getElementById('custom-notes').value.trim()
+  });
+  document.getElementById('custom-name').value = '';
+  document.getElementById('custom-notes').value = '';
+  closeCustomItemModal();
+  saveAndRender();
+  showToast(`${name} adicionado!`);
+}
+
+function changeItemQty(idx, delta) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  item.qty = (item.qty || 1) + delta;
+  if (item.qty <= 0) state.inventory.splice(idx, 1);
+  saveAndRender();
+}
+
+function removeItem(idx) {
+  state.inventory.splice(idx, 1);
+  saveAndRender();
+}
+
+function fireWeapon(idx, shots) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  if ((item.currentAmmo ?? item.cap) < shots) {
+    showToast(`Munição insuficiente em ${item.name}!`);
+    return;
+  }
+  item.currentAmmo = (item.currentAmmo ?? item.cap) - shots;
+  saveAndRender();
+  showToast(`${item.name}: ${shots} disparo(s) efetuado(s).`);
+}
+
+function reloadWeapon(idx) {
+  const item = state.inventory[idx];
+  if (!item || !item.cap) return;
+  const needed = item.cap - (item.currentAmmo ?? 0);
+  if (needed <= 0) {
+    showToast(`${item.name} já está carregada.`);
+    return;
+  }
+  const ammoItem = state.inventory.find(i => i.ammoKey === item.ammoType && (i.qty || 0) > 0);
+  if (!ammoItem) {
+    showToast('Sem munição compatível no inventário!');
+    return;
+  }
+  const loaded = Math.min(needed, ammoItem.qty);
+  item.currentAmmo = (item.currentAmmo ?? 0) + loaded;
+  ammoItem.qty -= loaded;
+  if (ammoItem.qty <= 0) {
+    state.inventory = state.inventory.filter(i => i !== ammoItem);
+  }
+  saveAndRender();
+  showToast(`${item.name} recarregada (+${loaded}).`);
+}
+
+function toggleBroken(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  item.broken = !item.broken;
+  saveAndRender();
+}
+
+function useChainsawFuel(idx) {
+  const fuel = state.inventory.find(i => i.ammoKey === 'combustivel' && (i.qty || 0) > 0);
+  if (!fuel) {
+    showToast('Sem combustível no inventário!');
+    return;
+  }
+  fuel.qty -= 1;
+  if (fuel.qty <= 0) state.inventory = state.inventory.filter(i => i !== fuel);
+  saveAndRender();
+  showToast('Serra Elétrica: 1 unidade de combustível consumida.');
+}
+
+function toggleEquipArmor(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  item.equipped = !item.equipped;
+  saveAndRender();
+}
+
+function adjustVestPP(idx, delta) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  item.ppTempCurrent = Math.max(0, Math.min(item.ppTempMax, (item.ppTempCurrent ?? item.ppTempMax) + delta));
+  saveAndRender();
+}
+
+function useMedkit(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  const heal = rollDie(4) + (hasArchAbility('primeiros_socorros_aprimorados') ? 2 : 0);
+  item.usesLeft = Math.max(0, (item.usesLeft ?? item.maxUses) - 1);
+  if (item.usesLeft <= 0) state.inventory.splice(idx, 1);
+  saveAndRender();
+  showToast(`✚ Kit de Primeiros Socorros usado: curou ${heal} PV (Medicina DT 7).`);
+}
+
+function useAdrenaline(idx) {
+  if (state.pvCurrent <= 0) {
+    showToast('Injeção de Adrenalina não funciona em alvos com 0 PV!');
+    return;
+  }
+  const stats = getDerivedStats();
+  state.pvCurrent = Math.min(stats.pvMax, state.pvCurrent + 4);
+  state.conditions = state.conditions.filter(c => !['exausto', 'inconsciente', 'paralisado'].includes(c));
+  changeItemQty(idx, -1);
+  showToast('⚡ Adrenalina aplicada: +4 PV e condições removidas!');
+}
+
+function consumeItemUnit(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  if (item.isFood) state.conditions = state.conditions.filter(c => c !== 'fome');
+  if (item.isWater) state.conditions = state.conditions.filter(c => c !== 'sede');
+  changeItemQty(idx, -1);
+  showToast(`${item.name} consumido.`);
+}
+
+function toggleItemSwitch(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  item.toggleOn = !item.toggleOn;
+  saveAndRender();
+}
+
+function toggleHolster(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  const was = !!item.inHolster;
+  state.inventory.forEach(i => { i.inHolster = false; });
+  item.inHolster = !was;
+  saveAndRender();
+}
+
+function toggleSling(idx) {
+  const item = state.inventory[idx];
+  if (!item) return;
+  const was = !!item.inSling;
+  state.inventory.forEach(i => { i.inSling = false; });
+  item.inSling = !was;
+  saveAndRender();
+}
+
+// =============================================================================
+// 13. CLOUD UI HELPERS, RULES MODAL & TOASTS
+// =============================================================================
+function updateCloudAuthUI(user) {
+  const nameEl = document.getElementById('cloud-user-name');
+  const subEl = document.getElementById('cloud-user-sub');
+  const badgeEl = document.getElementById('cloud-sync-badge');
+  const avatarEl = document.getElementById('cloud-user-avatar');
+  const btnLogin = document.getElementById('btn-google-login');
+  const btnLogout = document.getElementById('btn-google-logout');
+  const btnSync = document.getElementById('btn-cloud-sync');
+
+  if (user) {
+    nameEl.textContent = user.displayName || user.email || 'Sobrevivente Conectado';
+    subEl.textContent = `${user.email || ''} • Sincronização em tempo real ativa`;
+    badgeEl.textContent = cloudSyncStatusText || '☁ Nuvem';
+    if (user.photoURL) {
+      avatarEl.innerHTML = `<img src="${user.photoURL}" alt="Avatar" class="w-full h-full object-cover" />`;
+    } else {
+      avatarEl.textContent = (user.displayName || 'G')[0].toUpperCase();
+    }
+    btnLogin.classList.add('hidden');
+    btnLogout.classList.remove('hidden');
+    btnSync.classList.remove('hidden');
+  } else {
+    nameEl.textContent = 'Modo Local (Offline)';
+    subEl.textContent = 'Entre com sua conta Google para sincronizar seus sobreviventes em tempo real.';
+    badgeEl.textContent = 'Local';
+    avatarEl.textContent = '☁';
+    btnLogin.classList.remove('hidden');
+    btnLogout.classList.add('hidden');
+    btnSync.classList.add('hidden');
+  }
+}
+
+function loginWithGoogle() {
+  if (cloudAPI) cloudAPI.login();
+}
+
+function logoutGoogle() {
+  if (cloudAPI) cloudAPI.logout();
+}
+
+async function manualCloudRefresh() {
+  if (currentUser && cloudAPI) {
+    library = await cloudAPI.pullAll(currentUser.uid, library, deletedIds, true);
+    library = library.map(hydrateSurvivor);
+    saveLibrary();
+    refreshCurrentView();
+  }
+}
+
+function saveAndRender() {
+  syncActiveCharacterToLibrary();
+  renderSheet();
+}
+
+function openRulesModal() {
+  const modal = document.getElementById('rules-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeRulesModal() {
+  const modal = document.getElementById('rules-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function showToast(msg) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const el = document.createElement('div');
+  el.className = 'sheet-container px-3.5 py-2 font-mono text-xs font-bold rounded-sm pointer-events-auto max-w-xs';
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.25s';
+    setTimeout(() => el.remove(), 260);
+  }, 3200);
+}
+
+function escapeHTML(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAttr(str) {
+  return String(str || '').replace(/'/g, "\\'");
+}
+
+// =============================================================================
+// 14. EXPOSE HANDLERS TO WINDOW (COMPATIBLE WITH ES MODULES + INLINE HTML)
+// =============================================================================
+Object.assign(window, {
+  triggerPWAInstall,
+  toggleTheme,
+  togglePlayMode,
+  openRulesModal,
+  closeRulesModal,
+  loginWithGoogle,
+  logoutGoogle,
+  manualCloudRefresh,
+  renderLibrary,
+  createNewCharacterInLibrary,
+  createRicardoInLibrary,
+  openCharacterFromLibrary,
+  returnToLibrary,
+  duplicateCharacterInLibrary,
+  askDeleteCharacter,
+  closeConfirmDelete,
+  confirmDeleteCharacter,
+  exportAllLibrary,
+  exportSingleFromLibrary,
+  exportCurrentCharacter,
+  importToLibrary,
+  switchPage,
+  updateField,
+  changeTipo,
+  changeEstilo,
+  changeArquetipo,
+  changeLevel,
+  toggleFreeMode,
+  setBaseAttribute,
+  adjustAttrDelta,
+  adjustResource,
+  setResource,
+  toggleDyingRound,
+  setDyingExcess,
+  stabilizeSurvivor,
+  toggleCover,
+  toggleReaction,
+  rollDodge,
+  setFearDie,
+  rollTempStress,
+  clearTempStress,
+  rollPermStress,
+  spendPC,
+  addStress,
+  toggleStressPip,
+  triggerMentalCollapse,
+  toggleWillPip,
+  spendWillpower,
+  toggleCondition,
+  toggleTipoSkillChoice,
+  adjustSkillDelta,
+  setPermanentStress,
+  setPermanentStressTarget,
+  openAbilityPickerModal,
+  closeAbilityPickerModal,
+  confirmPickAbility,
+  openAlertRestModal,
+  closeAlertRestModal,
+  executeAlertRest,
+  takeSafeRest,
+  openCatalogModal,
+  closeCatalogModal,
+  setCatalogCategory,
+  renderCatalogItems,
+  addFromCatalog,
+  openCustomItemModal,
+  closeCustomItemModal,
+  addCustomItem,
+  changeItemQty,
+  removeItem,
+  attackWithWeapon,
+  fireWeapon,
+  reloadWeapon,
+  toggleBroken,
+  useChainsawFuel,
+  toggleEquipArmor,
+  adjustVestPP,
+  useMedkit,
+  useAdrenaline,
+  consumeItemUnit,
+  toggleItemSwitch,
+  toggleHolster,
+  toggleSling,
+  openRollerModal,
+  closeRollerModal,
+  updateRollerPreview,
+  executeDeclinioRoll,
+  surrenderToFear,
+  rerollWithWillpower,
+  tacticalNudge,
+  clearRollHistory,
+  rollBalanceTest,
+  spendBalanceDie,
+  resetBalancePool,
+  startStealthScene,
+  reinforceStealth,
+  removeStealthCoord,
+  clearStealth,
+  checkGuardPerception,
+  startLockpick,
+  submitLockGuess,
+  resetLockpick,
+  startHacking,
+  submitHackGuess,
+  resetHacking
+});
+
+document.addEventListener('DOMContentLoaded', init);
