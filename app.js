@@ -13,7 +13,21 @@ import {
   PERM_STRESS_TABLE,
   LOCK_DURABILITIES,
   HACKING_LEVELS,
-  CATALOG_ITEMS
+  CATALOG_ITEMS,
+  NPC_RELATION_STAGES,
+  SETTLEMENT_SIZES,
+  SETTLEMENT_LOCATIONS,
+  SETTLEMENT_IMPROVEMENTS,
+  SETTLEMENT_EVENTS,
+  VEHICLE_MODELS,
+  THREAT_CHASSIS,
+  THREAT_PROFILES,
+  THREAT_TRAITS,
+  BESTIARY_PRESETS,
+  LOOT_TABLE,
+  OPTIONAL_RULES_LIST,
+  SERIOUS_INJURIES_TABLE,
+  INFECTION_STAGES
 } from './data.js';
 import { initFirebaseAuth } from './firebase.js';
 
@@ -69,6 +83,18 @@ let hackState = null;
 let skillTrainedOnly = false;
 let wizardState = { open: false, isNew: true, step: 1, archSearch: '', draft: null };
 
+// Campaign & Table State (BETA 1.0)
+const CAMPAIGNS_KEY = 'declinio_rpg_campaigns_v1';
+const ACTIVE_CAMPAIGN_KEY = 'declinio_rpg_active_campaign_v1';
+let savedCampaignMeta = []; // [{ code, name, role, joinedAt }]
+let activeCampaign = null;
+let activeCampaignSubtab = 'scene'; // 'scene' | 'settlement' | 'vehicle' | 'rules' | 'gm'
+let localGmOverride = false;
+let pendingJoinCode = null;
+let lastThreatRollResult = null;
+let lastLootResult = null;
+let lastCollisionResult = null;
+
 // =============================================================================
 // 2. SURVIVOR FACTORY & EXAMPLE (RICARDO GOMES)
 // =============================================================================
@@ -105,6 +131,8 @@ function createBlankSurvivor(customName = '') {
     conditions: [],
     permanentStress: ['', '', '', ''],
     permanentStressTargets: ['', '', '', ''],
+    infectionStage: 0,
+    seriousInjuries: [],
     inventory: []
   };
 }
@@ -127,6 +155,8 @@ function hydrateSurvivor(raw) {
   merged.permanentStressTargets = Array.isArray(raw.permanentStressTargets) ? [...raw.permanentStressTargets, '', '', '', ''].slice(0, 4) : ['', '', '', ''];
   merged.inventory = Array.isArray(raw.inventory) ? raw.inventory : [];
   merged.stealthCoords = Array.isArray(raw.stealthCoords) ? raw.stealthCoords : [];
+  merged.infectionStage = Number.isFinite(raw.infectionStage) ? raw.infectionStage : 0;
+  merged.seriousInjuries = Array.isArray(raw.seriousInjuries) ? raw.seriousInjuries : [];
   if (Array.isArray(raw.tempStressEffects)) {
     merged.tempStressEffects = raw.tempStressEffects.map(e =>
       typeof e === 'string'
@@ -473,7 +503,8 @@ function getDerivedStats(charObj = state) {
   const slotsInfo = calculateSlots(charObj);
 
   let speed = hasArchAbility('passos_largos', charObj) ? 12 : 9;
-  const isOverloaded = slotsInfo.used > slotsInfo.max;
+  const isHardOverloaded = slotsInfo.isHardOverload;
+  const isProgOverloaded = slotsInfo.isProgOverload;
   const hasZeroSpeedCond = (charObj.conditions || []).some(cId => {
     const cObj = CONDITIONS_DATA.find(c => c.id === cId);
     return cObj && cObj.speedZero;
@@ -484,9 +515,9 @@ function getDerivedStats(charObj = state) {
     return cObj && cObj.halfSpeed;
   });
 
-  if (isOverloaded || hasZeroSpeedCond) {
+  if (isHardOverloaded || hasZeroSpeedCond) {
     speed = 0;
-  } else if (hasHalfSpeedCond) {
+  } else if (hasHalfSpeedCond || isProgOverloaded) {
     speed = Math.floor(speed / 2);
   }
 
@@ -546,7 +577,11 @@ function calculateSlots(charObj = state) {
     }
   });
 
-  return { used, max };
+  const progExtra = activeCampaign?.optionalRules?.sobrecarga_prog ? 4 : 0;
+  const progMax = max + progExtra;
+  const isProgOverload = progExtra > 0 && used > max && used <= progMax;
+  const isHardOverload = used > progMax;
+  return { used, max, progExtra, progMax, isProgOverload, isHardOverload };
 }
 
 // =============================================================================
@@ -554,6 +589,9 @@ function calculateSlots(charObj = state) {
 // =============================================================================
 function init() {
   loadLibrary();
+  loadSavedCampaignsLocal();
+  const urlJoin = new URLSearchParams(window.location.search).get('join');
+  if (urlJoin) pendingJoinCode = urlJoin.trim().toUpperCase();
   applyTheme();
   applyPlayMode();
   populateArquetiposSelect();
@@ -571,10 +609,23 @@ function init() {
         library = await api.pullAll(user.uid, library, deletedIds, true);
         library = library.map(hydrateSurvivor);
         saveLibrary();
+        await syncUserCampaignsFromCloud(user.uid);
+        if (pendingJoinCode) {
+          const codeToJoin = pendingJoinCode;
+          pendingJoinCode = null;
+          await joinCampaignByCode(codeToJoin, true);
+        } else if (activeCampaign?.code) {
+          subscribeToActiveCampaign(activeCampaign.code);
+        }
         refreshCurrentView();
         api.startRealtimeSync(user.uid);
       } else {
         api.stopRealtimeSync();
+        if (pendingJoinCode) {
+          const codeToJoin = pendingJoinCode;
+          pendingJoinCode = null;
+          await joinCampaignByCode(codeToJoin, true);
+        }
       }
     },
     onStatusChange: (text) => {
@@ -949,13 +1000,14 @@ function importToLibrary(event) {
 // =============================================================================
 function switchPage(pageNum) {
   currentPage = pageNum;
-  [1, 2, 3].forEach(n => {
+  [1, 2, 3, 4].forEach(n => {
     const sec = document.getElementById(`page-${n}`);
     const tab = document.getElementById(`tab-p${n}`);
     if (sec) sec.classList.toggle('hidden', n !== pageNum);
     if (tab) tab.classList.toggle('active', n === pageNum);
   });
   if (pageNum === 3 && state) renderSceneTools();
+  if (pageNum === 4) renderCampaignPage();
 }
 
 function renderSheet() {
@@ -1091,8 +1143,10 @@ function renderSheet() {
   renderSkills();
   renderAbilitiesPage();
   renderPermanentStress();
+  renderOptionalTrackers();
   renderInventory(stats.slotsInfo);
   if (currentPage === 3) renderSceneTools();
+  if (currentPage === 4) renderCampaignPage();
 }
 
 function formatSkillGrantText(grants) {
@@ -1628,11 +1682,19 @@ function renderInventory(slotsInfo) {
   const badge = document.getElementById('slots-counter-badge');
   const overload = document.getElementById('overload-warning');
 
-  badge.textContent = `SLOTS: ${slotsInfo.used} / ${slotsInfo.max}`;
-  const isOver = slotsInfo.used > slotsInfo.max;
-  badge.classList.toggle('bg-red-800', isOver);
+  badge.textContent = slotsInfo.progExtra
+    ? `SLOTS: ${slotsInfo.used} / ${slotsInfo.max} (+${slotsInfo.progExtra})`
+    : `SLOTS: ${slotsInfo.used} / ${slotsInfo.max}`;
+  const isOver = slotsInfo.isHardOverload || slotsInfo.isProgOverload;
+  badge.classList.toggle('bg-red-800', slotsInfo.isHardOverload);
+  badge.classList.toggle('bg-amber-700', slotsInfo.isProgOverload);
   badge.classList.toggle('text-white', isOver);
   overload.classList.toggle('hidden', !isOver);
+  if (slotsInfo.isProgOverload) {
+    overload.textContent = `⚠ SOBRECARGA PROGRESSIVA (${slotsInfo.used}/${slotsInfo.progMax}): Metade do deslocamento e Exausto!`;
+  } else {
+    overload.textContent = '⚠ SOBRECARGA! Capacidade de slots excedida — seu Deslocamento foi reduzido para 0m.';
+  }
 
   const inv = state.inventory || [];
   if (inv.length === 0) {
@@ -1682,6 +1744,11 @@ function renderInventory(slotsInfo) {
             <button onclick="adjustVestPP(${idx}, 1)" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm">+1</button>
           ` : ''}
           ${item.isMedkit ? `<button onclick="useMedkit(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">✚ Usar (${item.usesLeft ?? item.maxUses}/${item.maxUses})</button>` : ''}
+          ${(!item.isMedkit && item.maxUses > 0) ? `
+            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 border border-current">${item.usesLeft ?? item.maxUses}/${item.maxUses}</span>
+            <button onclick="adjustItemUses(${idx}, -1)" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm" title="Gastar 1 uso/carga">-1 Uso</button>
+            <button onclick="adjustItemUses(${idx}, 1)" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm" title="Recuperar 1 uso/carga">+1</button>
+          ` : ''}
           ${item.isAdrenaline ? `<button onclick="useAdrenaline(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">⚡ Aplicar</button>` : ''}
           ${(item.isFood || item.isWater || item.isConsumable) ? `<button onclick="consumeItemUnit(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">Consumir</button>` : ''}
           ${item.hasToggle ? `<button onclick="toggleItemSwitch(${idx})" class="${item.toggleOn ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.toggleOn ? item.toggleLabels[1] : item.toggleLabels[0]}</button>` : ''}
@@ -2398,6 +2465,8 @@ function rollDodge() {
 // =============================================================================
 function renderSceneTools() {
   if (!state) return;
+  const banner = document.getElementById('p3-campaign-banner');
+  if (banner) banner.classList.toggle('hidden', !activeCampaign);
   renderBalanceUI();
   renderStealthUI();
   renderLockpickUI();
@@ -2407,7 +2476,8 @@ function renderSceneTools() {
 // --- 10.1 EQUILÍBRIO ---
 function renderBalanceUI() {
   const athDie = getSkillDie('atletismo');
-  const maxPool = getBalanceDiceCount(athDie);
+  const hasRope = (state.inventory || []).some(i => i.catalogId === 'corda_gancho');
+  const maxPool = getBalanceDiceCount(athDie) + (hasRope ? 1 : 0);
   if (balanceState.poolLeft === null) balanceState.poolLeft = maxPool;
 
   document.getElementById('sub-balance-pool-badge').textContent = `${balanceState.poolLeft} / ${maxPool} d4 (${athDie})`;
@@ -4138,6 +4208,1579 @@ function escapeAttr(str) {
   return String(str || '').replace(/'/g, "\\'");
 }
 
+
+// =============================================================================
+// 15. BETA 1.0: CAMPANHA, ASSENTAMENTO, CENA DO MESTRE, VEÍCULO & AMEAÇAS
+// =============================================================================
+function adjustItemUses(idx, delta) {
+  const item = state?.inventory?.[idx];
+  if (!item || !item.maxUses) return;
+  const cur = item.usesLeft ?? item.maxUses;
+  item.usesLeft = Math.max(0, Math.min(item.maxUses, cur + delta));
+  saveAndRender();
+}
+
+function renderOptionalTrackers() {
+  const bar = document.getElementById('optional-trackers-bar');
+  if (!bar || !state) return;
+  const rules = activeCampaign?.optionalRules || {};
+  const showInf = !!rules.infeccao;
+  const showInj = !!rules.ferimentos_graves;
+  if (!showInf && !showInj) {
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  const infStage = INFECTION_STAGES.find(s => s.stage === (state.infectionStage || 0)) || INFECTION_STAGES[0];
+  const injuries = state.seriousInjuries || [];
+
+  bar.innerHTML = `
+    <div class="flex items-center justify-between border-b border-current pb-1.5 mb-2">
+      <h3 class="font-mono text-xs font-black uppercase text-red-700 dark:text-red-400">⚙ REGRAS OPCIONAIS ATIVAS NA MESA</h3>
+      <span class="font-mono text-[10px] opacity-75">Campanha: ${escapeHTML(activeCampaign?.name || '')}</span>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      ${showInf ? `
+        <div class="dossier-card p-2.5 rounded-sm">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono text-[11px] font-black uppercase">☣ Relógio de Infecção</span>
+            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-red-800 text-white rounded-sm">${escapeHTML(infStage.name)}</span>
+          </div>
+          <div class="flex gap-1 mb-1.5 flex-wrap no-print">
+            ${INFECTION_STAGES.map(st => `
+              <button onclick="setInfectionStage(${st.stage})" class="${(state.infectionStage || 0) === st.stage ? 'btn-danger' : 'btn-tactical'} px-2 py-0.5 text-[10px] rounded-sm">${st.stage}</button>
+            `).join('')}
+          </div>
+          <p class="text-[11px] opacity-85">${escapeHTML(infStage.desc)}</p>
+        </div>
+      ` : ''}
+      ${showInj ? `
+        <div class="dossier-card p-2.5 rounded-sm">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono text-[11px] font-black uppercase">🩹 Ferimentos Graves (${injuries.length})</span>
+            <button onclick="rollSeriousInjury()" class="btn-danger px-2 py-0.5 text-[10px] rounded-sm no-print">🎲 Rolar 1d6</button>
+          </div>
+          ${injuries.length ? injuries.map((inj, idx) => `
+            <div class="flex items-start justify-between gap-2 text-[11px] border-t border-current/20 pt-1 mt-1">
+              <div><b>${escapeHTML(inj.title)}:</b> <span class="opacity-80">${escapeHTML(inj.desc)}</span></div>
+              <button onclick="removeSeriousInjury(${idx})" class="text-red-600 font-mono font-black px-1 no-print" title="Curado em Descanso Seguro">✕</button>
+            </div>
+          `).join('') : '<p class="text-[11px] opacity-70">Nenhum ferimento grave ativo.</p>'}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function setInfectionStage(stage) {
+  if (!state) return;
+  state.infectionStage = Math.max(0, Math.min(4, stage));
+  saveAndRender();
+}
+
+function rollSeriousInjury() {
+  if (!state) return;
+  const r = rollDie(6);
+  const entry = SERIOUS_INJURIES_TABLE.find(e => e.roll === r) || SERIOUS_INJURIES_TABLE[0];
+  state.seriousInjuries = state.seriousInjuries || [];
+  state.seriousInjuries.push({ id: 'inj_' + Date.now(), title: entry.title, desc: entry.desc });
+  saveAndRender();
+  showToast(`🩹 Ferimento Grave (${r}): ${entry.title}`);
+}
+
+function removeSeriousInjury(idx) {
+  if (!state || !state.seriousInjuries) return;
+  state.seriousInjuries.splice(idx, 1);
+  saveAndRender();
+}
+
+function loadSavedCampaignsLocal() {
+  try {
+    const raw = localStorage.getItem(CAMPAIGNS_KEY);
+    savedCampaignMeta = raw ? JSON.parse(raw) : [];
+    const activeCode = localStorage.getItem(ACTIVE_CAMPAIGN_KEY);
+    if (activeCode) {
+      const cRaw = localStorage.getItem(`declinio_rpg_campaign_data_${activeCode}`);
+      if (cRaw) activeCampaign = hydrateCampaign(JSON.parse(cRaw));
+    }
+  } catch (e) {
+    console.warn('Erro ao carregar campanhas locais:', e);
+  }
+}
+
+function saveCampaignMetaLocal() {
+  localStorage.setItem(CAMPAIGNS_KEY, JSON.stringify(savedCampaignMeta));
+  if (activeCampaign?.code) {
+    localStorage.setItem(ACTIVE_CAMPAIGN_KEY, activeCampaign.code);
+    localStorage.setItem(`declinio_rpg_campaign_data_${activeCampaign.code}`, JSON.stringify(activeCampaign));
+  } else {
+    localStorage.removeItem(ACTIVE_CAMPAIGN_KEY);
+  }
+}
+
+function hydrateCampaign(raw) {
+  const base = createBlankCampaign(raw?.name || 'Campanha', raw?.gmName || 'Mestre', raw?.gmUid || 'local_gm', raw?.code);
+  const merged = { ...base, ...raw };
+  merged.optionalRules = { ...base.optionalRules, ...(raw?.optionalRules || {}) };
+  merged.settlement = { ...base.settlement, ...(raw?.settlement || {}) };
+  merged.settlement.improvements = Array.isArray(raw?.settlement?.improvements) ? raw.settlement.improvements : [];
+  merged.settlement.npcs = Array.isArray(raw?.settlement?.npcs) ? raw.settlement.npcs : [];
+  merged.settlement.eventsLog = Array.isArray(raw?.settlement?.eventsLog) ? raw.settlement.eventsLog : [];
+  merged.vehicle = { ...base.vehicle, ...(raw?.vehicle || {}) };
+  merged.roster = Array.isArray(raw?.roster) ? raw.roster : [];
+  merged.scene = { ...base.scene, ...(raw?.scene || {}) };
+  merged.threats = Array.isArray(raw?.threats) ? raw.threats : [];
+  merged.lootLog = Array.isArray(raw?.lootLog) ? raw.lootLog : [];
+  return merged;
+}
+
+function generateCampaignCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'DEC-';
+  for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+function createBlankCampaign(name, gmName, gmUid, forcedCode = null) {
+  return {
+    code: forcedCode || generateCampaignCode(),
+    name: name || 'Campanha Declínio',
+    gmUid: gmUid || 'local_gm',
+    gmName: gmName || 'Mestre',
+    createdAt: Date.now(),
+    updatedTimestamp: Date.now(),
+    optionalRules: {
+      convencional: false,
+      infeccao: false,
+      ferimentos_graves: false,
+      dado_recurso: false,
+      zonas: false,
+      sobrecarga_prog: false,
+      sobrevivencia_pura: false
+    },
+    settlement: {
+      name: 'Novo Abrigo',
+      size: 'improvisado',
+      location: 'rural',
+      pop: 6,
+      supplies: 10,
+      materials: 8,
+      securityBonus: 0,
+      moral: 5,
+      cycle: 1,
+      devPlanActive: false,
+      improvements: [],
+      npcs: [],
+      eventsLog: []
+    },
+    vehicle: {
+      model: 'carro',
+      name: 'Veículo do Grupo',
+      pvCurrent: 25,
+      fuel: 4,
+      cargoNotes: ''
+    },
+    roster: [],
+    scene: {
+      activeType: null,
+      title: '',
+      openedAt: 0,
+      lockpick: null,
+      hacking: null,
+      stealth: null
+    },
+    threats: [],
+    lootLog: []
+  };
+}
+
+function isCampaignGM(camp = activeCampaign) {
+  if (!camp) return false;
+  if (currentUser) {
+    if (camp.gmUid === currentUser.uid) return true;
+    if (camp.gmUid === 'local_gm') return !localGmOverride;
+    return false;
+  }
+  return !localGmOverride;
+}
+
+function toggleLocalGmPreview() {
+  localGmOverride = !localGmOverride;
+  renderCampaignPage();
+  showToast(localGmOverride ? '👁 Visualizando como Jogador' : '👑 Visualizando como Mestre');
+}
+
+function saveActiveCampaign(immediate = false) {
+  if (!activeCampaign) return;
+  activeCampaign.updatedTimestamp = Date.now();
+  const idx = savedCampaignMeta.findIndex(m => m.code === activeCampaign.code);
+  const meta = {
+    code: activeCampaign.code,
+    name: activeCampaign.name,
+    role: isCampaignGM(activeCampaign) ? 'gm' : 'player',
+    joinedAt: idx >= 0 ? savedCampaignMeta[idx].joinedAt : Date.now()
+  };
+  if (idx >= 0) savedCampaignMeta[idx] = meta;
+  else savedCampaignMeta.unshift(meta);
+  saveCampaignMetaLocal();
+  if (currentUser && cloudAPI) {
+    if (immediate) cloudAPI.saveCampaignImmediate(activeCampaign);
+    else cloudAPI.saveCampaign(activeCampaign);
+  }
+  renderCampaignPage();
+  if (state) renderOptionalTrackers();
+}
+
+async function syncUserCampaignsFromCloud(uid) {
+  if (!cloudAPI || !uid) return;
+  try {
+    const cloudList = await cloudAPI.listUserCampaigns(uid);
+    const map = new Map(savedCampaignMeta.map(m => [m.code, m]));
+    cloudList.forEach(c => map.set(c.code, c));
+    savedCampaignMeta = Array.from(map.values()).sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0));
+    saveCampaignMetaLocal();
+  } catch (e) {
+    console.warn('Sync user campaigns:', e);
+  }
+}
+
+function subscribeToActiveCampaign(code) {
+  if (!cloudAPI || !code) return;
+  cloudAPI.subscribeCampaign(
+    code,
+    (cloudData, hasPendingWrites) => {
+      if (hasPendingWrites || !cloudData) return;
+      if (!activeCampaign || activeCampaign.code !== cloudData.code || (cloudData.updatedTimestamp || 0) >= (activeCampaign.updatedTimestamp || 0)) {
+        activeCampaign = hydrateCampaign(cloudData);
+        saveCampaignMetaLocal();
+        if (currentView === 'sheet' && currentPage === 4) renderCampaignPage();
+        if (state) renderOptionalTrackers();
+      }
+    },
+    (err) => console.warn('Campaign listener:', err)
+  );
+}
+
+function openCampaignQuickAccess() {
+  if (!state) {
+    if (library.length === 0) {
+      const char = createBlankSurvivor('Sobrevivente');
+      library.unshift(char);
+      saveLibrary();
+    }
+    activeCharId = library[0].id;
+    state = library[0];
+  }
+  currentView = 'sheet';
+  renderView();
+  renderSheet();
+  switchPage(4);
+}
+
+async function createNewCampaign() {
+  const nameInput = document.getElementById('camp-create-name');
+  const gmInput = document.getElementById('camp-create-gm');
+  const name = nameInput?.value.trim() || 'Nova Campanha';
+  const gmName = gmInput?.value.trim() || currentUser?.displayName || 'Mestre';
+  const gmUid = currentUser?.uid || 'local_gm';
+
+  const camp = createBlankCampaign(name, gmName, gmUid);
+  activeCampaign = camp;
+  localGmOverride = false;
+  activeCampaignSubtab = 'scene';
+  saveActiveCampaign(true);
+  if (currentUser && cloudAPI) {
+    await cloudAPI.registerUserCampaign(currentUser.uid, { code: camp.code, name: camp.name, role: 'gm' });
+    subscribeToActiveCampaign(camp.code);
+  }
+  showToast(`⚑ Campanha "${camp.name}" criada! Código: ${camp.code}`);
+}
+
+async function joinCampaignByCode(forcedCode = null, autoOpen = false) {
+  const input = document.getElementById('camp-join-code');
+  const code = (forcedCode || input?.value || '').trim().toUpperCase();
+  if (!code) {
+    showToast('Informe o código da campanha (ex: DEC-4F9A).');
+    return;
+  }
+
+  let found = null;
+  if (cloudAPI) {
+    try {
+      found = await cloudAPI.getCampaignByCode(code);
+    } catch (e) {
+      showToast('Erro de rede/permissão ao buscar campanha na nuvem.');
+    }
+  }
+  if (!found) {
+    const localRaw = localStorage.getItem(`declinio_rpg_campaign_data_${code}`);
+    if (localRaw) found = JSON.parse(localRaw);
+  }
+
+  if (!found) {
+    showToast(`Campanha "${code}" não encontrada.`);
+    return;
+  }
+
+  activeCampaign = hydrateCampaign(found);
+  localGmOverride = false;
+  activeCampaignSubtab = 'scene';
+  saveActiveCampaign(false);
+  if (currentUser && cloudAPI) {
+    await cloudAPI.registerUserCampaign(currentUser.uid, {
+      code: activeCampaign.code,
+      name: activeCampaign.name,
+      role: isCampaignGM(activeCampaign) ? 'gm' : 'player'
+    });
+    subscribeToActiveCampaign(activeCampaign.code);
+  }
+  showToast(`✓ Conectado à campanha "${activeCampaign.name}"!`);
+  if (autoOpen) openCampaignQuickAccess();
+}
+
+function openSavedCampaign(code) {
+  joinCampaignByCode(code, false);
+}
+
+function leaveActiveCampaign() {
+  if (cloudAPI) cloudAPI.unsubscribeCampaign();
+  activeCampaign = null;
+  localStorage.removeItem(ACTIVE_CAMPAIGN_KEY);
+  renderCampaignPage();
+  if (state) renderOptionalTrackers();
+  showToast('Você saiu da visualização da campanha.');
+}
+
+async function removeSavedCampaignMeta(code) {
+  savedCampaignMeta = savedCampaignMeta.filter(m => m.code !== code);
+  if (activeCampaign?.code === code) leaveActiveCampaign();
+  else saveCampaignMetaLocal();
+  if (currentUser && cloudAPI) await cloudAPI.unregisterUserCampaign(currentUser.uid, code);
+  renderCampaignPage();
+}
+
+function copyCampaignInvite(withUrl = false) {
+  if (!activeCampaign) return;
+  const text = withUrl
+    ? `${window.location.origin}${window.location.pathname}?join=${activeCampaign.code}`
+    : activeCampaign.code;
+  navigator.clipboard?.writeText(text).then(() => {
+    showToast(withUrl ? '🔗 Link de convite copiado!' : `📋 Código ${activeCampaign.code} copiado!`);
+  }).catch(() => {
+    showToast(`Código: ${text}`);
+  });
+}
+
+function setCampaignSubtab(tab) {
+  activeCampaignSubtab = tab;
+  renderCampaignPage();
+}
+
+function linkCurrentSurvivorToCampaign() {
+  if (!activeCampaign || !state) return;
+  const stats = getDerivedStats();
+  const tipoName = TIPOS[state.tipo]?.name || 'Sem Tipo';
+  const archName = ARQUETIPOS[state.arquetipo]?.name || 'Sem Arquétipo';
+  const entry = {
+    survivorId: state.id,
+    ownerUid: currentUser?.uid || 'local',
+    ownerName: currentUser?.displayName || 'Local',
+    name: state.name || 'Sobrevivente Sem Nome',
+    summary: `Nv.${state.level} • ${tipoName} • ${archName}`,
+    pvCurrent: state.pvCurrent,
+    pvMax: stats.pvMax,
+    pcCurrent: state.pcCurrent,
+    pcMax: stats.pcMax,
+    guarda: stats.guarda,
+    stress: state.stress,
+    conditions: [...(state.conditions || [])],
+    stealthCoords: [...(state.stealthCoords || [])],
+    updatedAt: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  };
+
+  const idx = activeCampaign.roster.findIndex(r => r.survivorId === state.id);
+  if (idx >= 0) activeCampaign.roster[idx] = entry;
+  else activeCampaign.roster.push(entry);
+
+  saveActiveCampaign(true);
+  showToast(`✓ Ficha "${entry.name}" atualizada na campanha!`);
+}
+
+function removeRosterMember(survivorId) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  activeCampaign.roster = activeCampaign.roster.filter(r => r.survivorId !== survivorId);
+  saveActiveCampaign(true);
+}
+
+// --- CAMPAIGN SCENE TOOLS (GM CONTROLS + MASKED PLAYER VIEW) ---
+function openCampaignLockpick() {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const count = Math.max(2, Math.min(5, parseInt(document.getElementById('gm-lock-count')?.value, 10) || 3));
+  const sides = parseInt(document.getElementById('gm-lock-sides')?.value, 10) || 6;
+  const maxAttempts = Math.max(1, parseInt(document.getElementById('gm-lock-dur')?.value, 10) || 10);
+  const title = document.getElementById('gm-lock-title')?.value.trim() || `Fechadura (${count}d${sides})`;
+  const customRaw = (document.getElementById('gm-lock-custom')?.value || '').trim();
+
+  let secret = [];
+  if (customRaw) {
+    secret = customRaw.split(/[\s,\-]+/).map(n => Math.max(1, Math.min(sides, parseInt(n, 10) || 1))).slice(0, count);
+    while (secret.length < count) secret.push(rollDie(sides));
+  } else {
+    secret = Array.from({ length: count }, () => rollDie(sides));
+  }
+
+  activeCampaign.scene = {
+    activeType: 'lockpick',
+    title,
+    openedAt: Date.now(),
+    lockpick: {
+      count,
+      sides,
+      secret,
+      maxAttempts,
+      attemptsUsed: 0,
+      lastGuess: Array(count).fill(1),
+      log: [],
+      won: false,
+      jammed: false
+    },
+    hacking: null,
+    stealth: null
+  };
+  saveActiveCampaign(true);
+  showToast('🔓 Fechadura aberta para os jogadores na mesa!');
+}
+
+function submitCampaignLockGuess() {
+  if (!activeCampaign?.scene?.lockpick) return;
+  const lk = activeCampaign.scene.lockpick;
+  if (lk.won || lk.jammed) return;
+  const hasOuvido = state ? hasArchAbility('ouvido_absoluto') : false;
+  const guess = lk.secret.map((_, i) => {
+    const v = parseInt(document.getElementById(`camp-lock-guess-${i}`)?.value, 10) || 1;
+    return Math.max(1, Math.min(lk.sides, v));
+  });
+  lk.lastGuess = guess;
+  lk.attemptsUsed++;
+
+  let exactCount = 0;
+  const pins = guess.map((g, i) => {
+    const s = lk.secret[i];
+    if (g === s) {
+      exactCount++;
+      return { val: g, label: 'Exato', cls: 'pin-exact' };
+    }
+    if (hasOuvido && lk.secret.includes(g)) {
+      return { val: g, label: 'Pos. Errada', cls: 'pin-misplaced' };
+    }
+    return g > s ? { val: g, label: 'Alto', cls: 'pin-high' } : { val: g, label: 'Baixo', cls: 'pin-low' };
+  });
+
+  const actorName = state?.name || currentUser?.displayName || 'Jogador';
+  lk.log.unshift({ num: lk.attemptsUsed, actor: actorName, pins });
+  if (exactCount === lk.secret.length) lk.won = true;
+  else if (lk.attemptsUsed >= lk.maxAttempts) lk.jammed = true;
+
+  saveActiveCampaign(true);
+}
+
+function openCampaignHacking() {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const mode = document.getElementById('gm-hack-mode')?.value || '3';
+  const title = document.getElementById('gm-hack-title')?.value.trim() || (
+    mode === 'defuse' ? 'Desarmar Explosivo' : mode === 'arm' ? 'Armar Explosivo' : `Terminal (Nível ${mode})`
+  );
+  const maxAttOverride = parseInt(document.getElementById('gm-hack-attempts')?.value, 10);
+  const customDiceRaw = (document.getElementById('gm-hack-dice')?.value || '').trim();
+
+  const totalKeys = mode === 'arm' ? 1 : (mode === 'defuse' ? 3 : HACKING_LEVELS[Number(mode)].keys);
+  let keyData = generateHackKey(mode, 1);
+
+  if (customDiceRaw) {
+    const parsedDice = customDiceRaw.split(/[\s,]+/).map(s => parseInt(s.replace(/d/i, ''), 10)).filter(n => [4, 6, 8, 10, 12].includes(n));
+    if (parsedDice.length >= 2) {
+      keyData.diceSizes = parsedDice;
+      keyData.secret = parsedDice.map(rollDie);
+      if (keyData.antiValues.length > 0) {
+        const sorted = [...parsedDice].sort((a, b) => b - a);
+        keyData.antiDie = sorted[1] || sorted[0];
+        keyData.antiValues = keyData.antiValues.map(() => rollDie(keyData.antiDie));
+      }
+    }
+  }
+
+  let maxAttempts = maxAttOverride > 0 ? maxAttOverride : 6;
+  if (!maxAttOverride && state) {
+    const techDie = getSkillDie('tecnologia');
+    const explDie = getSkillDie('explosivos');
+    const crimeDie = getSkillDie('crime');
+    const hasMaoLeve = hasArchAbility('mao_leve');
+    maxAttempts = (mode === 'defuse' || mode === 'arm')
+      ? getExplosivesAttempts(hasMaoLeve && dieMax(crimeDie) > dieMax(explDie) ? crimeDie : explDie)
+      : getHackingAttempts(techDie);
+  }
+
+  activeCampaign.scene = {
+    activeType: 'hacking',
+    title,
+    openedAt: Date.now(),
+    lockpick: null,
+    hacking: {
+      mode,
+      totalKeys,
+      currentKey: 1,
+      maxAttempts,
+      attemptsUsed: 0,
+      ...keyData,
+      lastGuess: Array(keyData.diceSizes.length).fill(1),
+      log: [],
+      won: false,
+      locked: false
+    },
+    stealth: null
+  };
+  saveActiveCampaign(true);
+  showToast(`💻 Desafio "${title}" aberto na mesa!`);
+}
+
+function submitCampaignHackGuess() {
+  if (!activeCampaign?.scene?.hacking) return;
+  const hk = activeCampaign.scene.hacking;
+  if (hk.won || hk.locked) return;
+
+  const guess = hk.diceSizes.map((sides, i) => {
+    const v = parseInt(document.getElementById(`camp-hack-guess-${i}`)?.value, 10) || 1;
+    return Math.max(1, Math.min(sides, v));
+  });
+  hk.lastGuess = guess;
+  hk.attemptsUsed++;
+  const actorName = state?.name || currentUser?.displayName || 'Jogador';
+
+  const hitAnti = guess.find(g => (hk.antiValues || []).includes(g));
+  if (hitAnti !== undefined) {
+    hk.log.unshift({ num: hk.attemptsUsed, actor: actorName, antiTriggered: true, hitVal: hitAnti });
+    if (hk.attemptsUsed >= hk.maxAttempts) {
+      hk.locked = true;
+    } else {
+      hk.secret = hk.diceSizes.map(rollDie);
+      hk.antiValues = hk.antiValues.map(() => rollDie(hk.antiDie));
+    }
+    saveActiveCampaign(true);
+    return;
+  }
+
+  let exactCount = 0;
+  const pins = guess.map((g, i) => {
+    const s = hk.secret[i];
+    if (g === s) {
+      exactCount++;
+      return { val: g, label: 'Exato', cls: 'pin-exact' };
+    }
+    return g > s ? { val: g, label: 'Alto', cls: 'pin-high' } : { val: g, label: 'Baixo', cls: 'pin-low' };
+  });
+
+  hk.log.unshift({ num: hk.attemptsUsed, actor: actorName, pins });
+
+  if (exactCount === hk.secret.length) {
+    if (hk.currentKey >= hk.totalKeys) {
+      hk.won = true;
+    } else {
+      hk.currentKey++;
+      hk.attemptsUsed = 0;
+      const nextKey = generateHackKey(hk.mode, hk.currentKey);
+      Object.assign(hk, nextKey);
+      hk.lastGuess = Array(nextKey.diceSizes.length).fill(1);
+      hk.log = [];
+      showToast(`Chave ${hk.currentKey - 1} quebrada! Avançando para Chave ${hk.currentKey}.`);
+    }
+  } else if (hk.attemptsUsed >= hk.maxAttempts) {
+    hk.locked = true;
+  }
+
+  saveActiveCampaign(true);
+}
+
+function openCampaignStealth() {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const diceStr = document.getElementById('gm-stealth-dice')?.value || '2d6';
+  const title = document.getElementById('gm-stealth-title')?.value.trim() || 'Cena de Furtividade';
+  activeCampaign.scene = {
+    activeType: 'stealth',
+    title,
+    openedAt: Date.now(),
+    lockpick: null,
+    hacking: null,
+    stealth: { guardDiceStr: diceStr, lastRoll: null, log: [] }
+  };
+  saveActiveCampaign(true);
+  showToast('👁 Cena de Furtividade aberta na mesa!');
+}
+
+function rollCampaignStealthGuard() {
+  if (!activeCampaign?.scene?.stealth || !isCampaignGM()) return;
+  const st = activeCampaign.scene.stealth;
+  const [cntStr, sidesStr] = (st.guardDiceStr || '2d6').split('d');
+  const cnt = Math.max(1, parseInt(cntStr, 10) || 1);
+  const sides = Math.max(4, parseInt(sidesStr, 10) || 6);
+  const rolls = Array.from({ length: cnt }, () => rollDie(sides));
+
+  const hits = [];
+  (activeCampaign.roster || []).forEach(member => {
+    const matched = (member.stealthCoords || []).filter(c => rolls.includes(c.val));
+    if (matched.length > 0) {
+      hits.push(`${member.name} perdeu coord. (${matched.map(m => m.val).join(', ')})`);
+    }
+  });
+
+  st.lastRoll = rolls;
+  st.log.unshift({
+    time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+    rolls,
+    hits
+  });
+  saveActiveCampaign(true);
+}
+
+function closeCampaignScene() {
+  if (!activeCampaign || !isCampaignGM()) return;
+  activeCampaign.scene = { activeType: null, title: '', openedAt: 0, lockpick: null, hacking: null, stealth: null };
+  saveActiveCampaign(true);
+  showToast('Cena encerrada.');
+}
+
+// --- SETTLEMENT MANAGEMENT ---
+function updateSettlementField(field, value) {
+  if (!activeCampaign) return;
+  activeCampaign.settlement[field] = value;
+  saveActiveCampaign();
+}
+
+function toggleSettlementDevPlan() {
+  if (!activeCampaign) return;
+  activeCampaign.settlement.devPlanActive = !activeCampaign.settlement.devPlanActive;
+  saveActiveCampaign();
+}
+
+function getImprovementCost(imp) {
+  if (!activeCampaign?.settlement?.devPlanActive) return imp.cost;
+  return Math.max(1, Math.floor(imp.cost / 2));
+}
+
+function toggleSettlementImprovement(impId) {
+  if (!activeCampaign) return;
+  const s = activeCampaign.settlement;
+  const sizeObj = SETTLEMENT_SIZES[s.size] || SETTLEMENT_SIZES.improvisado;
+  const maxImp = s.location === 'movel' ? 2 : sizeObj.maxImprovements;
+  const exists = s.improvements.includes(impId);
+
+  if (exists) {
+    s.improvements = s.improvements.filter(id => id !== impId);
+    saveActiveCampaign(true);
+    return;
+  }
+
+  if (s.improvements.length >= maxImp) {
+    showToast(`Limite de ${maxImp} melhorias atingido para este tamanho/local!`);
+    return;
+  }
+
+  const imp = SETTLEMENT_IMPROVEMENTS.find(i => i.id === impId);
+  const cost = getImprovementCost(imp);
+  if ((s.materials || 0) < cost) {
+    showToast(`Materiais insuficientes! Precisa de ${cost} Materiais.`);
+    return;
+  }
+
+  s.materials -= cost;
+  s.improvements.push(impId);
+  s.eventsLog.unshift({
+    cycle: s.cycle,
+    title: `Melhoria Construída: ${imp.name}`,
+    desc: `Custo: ${cost} Materiais${s.devPlanActive ? ' (Plano de Desenvolvimento)' : ''}.`
+  });
+  saveActiveCampaign(true);
+  showToast(`✓ ${imp.name} construída!`);
+}
+
+function runSettlementCycle() {
+  if (!activeCampaign) return;
+  const s = activeCampaign.settlement;
+  const loc = SETTLEMENT_LOCATIONS[s.location] || SETTLEMENT_LOCATIONS.rural;
+  const consumption = Math.max(1, Math.ceil((s.pop || 0) / 5));
+  const prod = (loc.supplyProd || 0) + s.improvements.reduce((acc, id) => {
+    const imp = SETTLEMENT_IMPROVEMENTS.find(i => i.id === id);
+    return acc + (imp?.supplyBonus || 0);
+  }, 0);
+
+  s.supplies = (s.supplies || 0) + prod - consumption;
+  if (s.supplies < 0) {
+    s.supplies = 0;
+    s.moral = Math.max(0, (s.moral || 0) - 2);
+  }
+  const evRoll = rollDie(10);
+  const ev = SETTLEMENT_EVENTS.find(e => e.roll === evRoll) || SETTLEMENT_EVENTS[9];
+
+  s.eventsLog.unshift({
+    cycle: s.cycle,
+    title: `Ciclo ${s.cycle} — ${ev.title} (1d10=${evRoll})`,
+    desc: `Prod: +${prod} | Consumo: -${consumption} | ${ev.desc}`
+  });
+  s.cycle = (s.cycle || 1) + 1;
+  saveActiveCampaign(true);
+  showToast(`🏕 Ciclo executado! Evento (${evRoll}): ${ev.title}`);
+}
+
+function addSettlementNPC() {
+  if (!activeCampaign) return;
+  const name = document.getElementById('npc-new-name')?.value.trim();
+  const role = document.getElementById('npc-new-role')?.value.trim() || 'Contato';
+  if (!name) {
+    showToast('Informe o nome do NPC ou facção.');
+    return;
+  }
+  activeCampaign.settlement.npcs.push({
+    id: 'npc_' + Date.now(),
+    name,
+    role,
+    stage: 3
+  });
+  saveActiveCampaign(true);
+}
+
+function setSettlementNPCRelation(idx, stage) {
+  if (!activeCampaign?.settlement?.npcs?.[idx]) return;
+  activeCampaign.settlement.npcs[idx].stage = stage;
+  saveActiveCampaign(true);
+}
+
+function removeSettlementNPC(idx) {
+  if (!activeCampaign?.settlement?.npcs) return;
+  activeCampaign.settlement.npcs.splice(idx, 1);
+  saveActiveCampaign(true);
+}
+
+// --- VEHICLE & COLLISION ---
+function changeVehicleModel(modelId) {
+  if (!activeCampaign) return;
+  const m = VEHICLE_MODELS[modelId];
+  if (!m) return;
+  activeCampaign.vehicle.model = modelId;
+  activeCampaign.vehicle.pvCurrent = m.pvMax;
+  activeCampaign.vehicle.fuel = Math.min(activeCampaign.vehicle.fuel || 0, m.fuelMax);
+  saveActiveCampaign(true);
+}
+
+function updateVehicleField(field, value) {
+  if (!activeCampaign) return;
+  activeCampaign.vehicle[field] = value;
+  saveActiveCampaign();
+}
+
+function rollVehicleCollision(speedTier) {
+  const tiers = {
+    baixa: { label: 'Baixa Velocidade', dice: 2, dt: 10 },
+    media: { label: 'Média Velocidade', dice: 3, dt: 13 },
+    alta: { label: 'Alta Velocidade', dice: 4, dt: 16 }
+  };
+  const t = tiers[speedTier] || tiers.media;
+  const rolls = Array.from({ length: t.dice }, () => rollDie(6));
+  const total = rolls.reduce((a, b) => a + b, 0);
+  lastCollisionResult = { ...t, rolls, total };
+  renderCampaignPage();
+  showToast(`💥 Colisão (${t.label}): ${total} de dano [${rolls.join('+')}]`);
+}
+
+// --- OPTIONAL RULES & CAMPAIGN EXPORT/IMPORT ---
+function toggleCampaignOptionalRule(ruleId) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  activeCampaign.optionalRules[ruleId] = !activeCampaign.optionalRules[ruleId];
+  saveActiveCampaign(true);
+  if (state) renderSheet();
+}
+
+function exportCampaignJSON() {
+  if (!activeCampaign) return;
+  downloadJSON(activeCampaign, `declinio_campanha_${activeCampaign.code}.json`);
+  showToast('💾 Campanha exportada em JSON!');
+}
+
+function importCampaignJSON(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (!parsed || !parsed.settlement) {
+        showToast('Arquivo JSON de campanha inválido.');
+        return;
+      }
+      activeCampaign = hydrateCampaign(parsed);
+      saveActiveCampaign(true);
+      showToast(`✓ Campanha "${activeCampaign.name}" importada!`);
+    } catch {
+      showToast('Erro ao ler JSON da campanha.');
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = '';
+}
+
+// --- GM PANEL: THREATS (BESTIARY + MODULAR + RECUSA EM CAIR) & LOOT ---
+function addThreatFromPreset(presetId) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const p = BESTIARY_PRESETS.find(b => b.id === presetId);
+  if (!p) return;
+  activeCampaign.threats.push({
+    id: 'thr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+    name: p.name,
+    chassis: p.chassis,
+    profile: p.profile,
+    pvMax: p.pv,
+    pvCurrent: p.pv,
+    pp: p.pp,
+    guard: p.guard,
+    speed: p.speed,
+    traits: [...p.traits],
+    at0PvRolls: 0,
+    defeated: false
+  });
+  saveActiveCampaign(true);
+  showToast(`👹 ${p.name} adicionado ao combate!`);
+}
+
+function addCustomThreat() {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const name = document.getElementById('gm-thr-name')?.value.trim() || 'Ameaça Modular';
+  const chassisId = document.getElementById('gm-thr-chassis')?.value || 'perigosa';
+  const profileId = document.getElementById('gm-thr-profile')?.value || 'instintivo';
+  const traitId = document.getElementById('gm-thr-trait')?.value || '';
+  const ch = THREAT_CHASSIS[chassisId] || THREAT_CHASSIS.perigosa;
+
+  const traits = traitId ? [traitId] : [];
+  const ppBonus = traitId === 'carapaca' ? 2 : 0;
+
+  activeCampaign.threats.push({
+    id: 'thr_' + Date.now(),
+    name,
+    chassis: chassisId,
+    profile: profileId,
+    pvMax: ch.pvDefault,
+    pvCurrent: ch.pvDefault,
+    pp: ch.pp + ppBonus,
+    guard: ch.guard,
+    speed: traitId === 'veloz' ? '12m (8q)' : '9m (6q)',
+    traits,
+    at0PvRolls: 0,
+    defeated: false
+  });
+  saveActiveCampaign(true);
+}
+
+function adjustThreatPV(threatId, delta) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const t = activeCampaign.threats.find(x => x.id === threatId);
+  if (!t) return;
+  t.pvCurrent = Math.max(0, t.pvCurrent + delta);
+  if (t.pvCurrent > 0) {
+    t.defeated = false;
+    t.at0PvRolls = 0;
+  } else if (!t.traits.includes('recusa_cair')) {
+    t.defeated = true;
+  }
+  saveActiveCampaign(true);
+}
+
+function rollThreatRecusaEmCair(threatId) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const t = activeCampaign.threats.find(x => x.id === threatId);
+  if (!t) return;
+  t.at0PvRolls = Math.min(6, (t.at0PvRolls || 0) + 1);
+  const diceCount = t.at0PvRolls;
+  const rolls = Array.from({ length: diceCount }, () => rollDie(6));
+  const fell = rolls.includes(6);
+  if (fell) t.defeated = true;
+  lastThreatRollResult = {
+    title: `${t.name} — Recusa em Cair (${diceCount}d6)`,
+    detail: `Dados: [${rolls.join(', ')}] → ${fell ? '☠ CAIU DE VEZ (saiu 6)!' : '⚡ CONTINUA DE PÉ!'}`
+  };
+  saveActiveCampaign(true);
+}
+
+function rollThreatAction(threatId, kind) {
+  const t = activeCampaign?.threats?.find(x => x.id === threatId);
+  if (!t) return;
+  const ch = THREAT_CHASSIS[t.chassis] || THREAT_CHASSIS.perigosa;
+  const diceList = kind === 'perc' ? ch.percDice : ch.atkDice;
+  const rolls = diceList.map(d => rollDie(parseInt(d.slice(1), 10)));
+  const total = rolls.reduce((a, b) => a + b, 0);
+  const rb = Math.min(...rolls);
+  lastThreatRollResult = {
+    title: `${t.name} — ${kind === 'perc' ? 'Percepção' : 'Ataque'} (${diceList.join(' + ')})`,
+    detail: kind === 'perc'
+      ? `Total: ${total} [${rolls.join(', ')}]`
+      : `Acerto: ${total} [${rolls.join(', ')}] | Dano: RB(${rb}) + ${ch.dmgBonus} = ${rb + ch.dmgBonus} (ou Fixo ${ch.dmgFixo})`
+  };
+  renderCampaignPage();
+}
+
+function removeThreat(threatId) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  activeCampaign.threats = activeCampaign.threats.filter(t => t.id !== threatId);
+  saveActiveCampaign(true);
+}
+
+function rollCampaignLoot(zoneKey) {
+  if (!activeCampaign || !isCampaignGM()) return;
+  const z = LOOT_TABLE[zoneKey] || LOOT_TABLE.casa;
+  const r = rollDie(6);
+  const isRare = r >= 5;
+  const pool = isRare ? z.rare : z.common;
+  const item = pool[Math.floor(Math.random() * pool.length)];
+  const noise = rollDie(6);
+  lastLootResult = {
+    zone: z.name,
+    roll: r,
+    rarity: isRare ? 'Raro' : 'Comum',
+    item,
+    noise: noise <= 2 ? `⚠ Barulho alto (${noise}) — atrai ameaças!` : `Silencioso (${noise})`
+  };
+  activeCampaign.lootLog.unshift({ ...lastLootResult, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) });
+  if (activeCampaign.lootLog.length > 10) activeCampaign.lootLog.length = 10;
+  saveActiveCampaign(true);
+}
+
+// --- MAIN PAGE 4 RENDERER ---
+function renderCampaignPage() {
+  const root = document.getElementById('campaign-root');
+  if (!root) return;
+
+  if (!activeCampaign) {
+    root.innerHTML = `
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="dossier-box p-4 rounded-sm space-y-3">
+          <h3 class="font-mono text-sm font-black uppercase border-b border-current pb-1.5">👑 Criar Nova Campanha (Mestre)</h3>
+          <p class="text-xs opacity-80">Crie uma mesa compartilhada com código de convite para gerenciar Assentamento, Ferramentas de Cena, Veículo e Ameaças.</p>
+          <div>
+            <label class="block font-mono text-[10px] font-bold uppercase mb-1">Nome da Campanha</label>
+            <input type="text" id="camp-create-name" placeholder="Ex: Fortaleza em Ruínas" class="dossier-input w-full px-2.5 py-1.5 text-xs rounded-sm" />
+          </div>
+          <div>
+            <label class="block font-mono text-[10px] font-bold uppercase mb-1">Nome do Mestre</label>
+            <input type="text" id="camp-create-gm" value="${escapeAttr(currentUser?.displayName || 'Mestre')}" class="dossier-input w-full px-2.5 py-1.5 text-xs rounded-sm" />
+          </div>
+          <button onclick="createNewCampaign()" class="btn-danger w-full py-2 text-xs rounded-sm">⚑ Criar Campanha &amp; Gerar Código</button>
+        </div>
+
+        <div class="dossier-box p-4 rounded-sm space-y-3">
+          <h3 class="font-mono text-sm font-black uppercase border-b border-current pb-1.5">🛡 Entrar em Campanha (Jogador)</h3>
+          <p class="text-xs opacity-80">Cole o código enviado pelo Mestre (ex: <b>DEC-4F9A</b>) ou abra o link de convite. ${!currentUser ? '<span class="text-amber-700 dark:text-amber-400 font-bold">Entre com Google na Biblioteca para sincronizar online entre dispositivos.</span>' : ''}</p>
+          <div class="flex gap-2">
+            <input type="text" id="camp-join-code" placeholder="DEC-XXXX" class="dossier-input flex-1 px-2.5 py-1.5 text-sm font-mono font-black uppercase rounded-sm" />
+            <button onclick="joinCampaignByCode()" class="btn-tactical-solid px-4 py-1.5 text-xs rounded-sm">Entrar</button>
+          </div>
+          <div class="pt-2 border-t border-current/30">
+            <label class="btn-tactical inline-block px-3 py-1.5 text-xs rounded-sm cursor-pointer">
+              📂 Importar Campanha JSON
+              <input type="file" accept=".json" class="hidden" onchange="importCampaignJSON(event)" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      ${savedCampaignMeta.length ? `
+        <div class="dossier-box p-4 rounded-sm">
+          <h3 class="font-mono text-xs font-black uppercase mb-2.5">📚 Minhas Campanhas Salvas</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${savedCampaignMeta.map(m => `
+              <div class="dossier-card p-2.5 rounded-sm flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-mono text-xs font-black uppercase truncate">${escapeHTML(m.name)}</div>
+                  <div class="font-mono text-[10px] opacity-75">${escapeHTML(m.code)} • ${m.role === 'gm' ? '👑 Mestre' : '🛡 Jogador'}</div>
+                </div>
+                <div class="flex gap-1.5 shrink-0">
+                  <button onclick="openSavedCampaign('${escapeAttr(m.code)}')" class="btn-tactical-solid px-2.5 py-1 text-[10px] rounded-sm">Abrir</button>
+                  <button onclick="removeSavedCampaignMeta('${escapeAttr(m.code)}')" class="btn-tactical px-2 py-1 text-[10px] rounded-sm text-red-700 dark:text-red-400">✕</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+    return;
+  }
+
+  const isGM = isCampaignGM();
+  const c = activeCampaign;
+
+  const subtabs = [
+    { id: 'scene', label: '🔐 Cena Ativa' },
+    { id: 'settlement', label: '🏕 Assentamento' },
+    { id: 'vehicle', label: '🚐 Veículo & Grupo' },
+    { id: 'rules', label: '⚙ Regras Opcionais' },
+    ...(isGM ? [{ id: 'gm', label: '👹 Painel do Mestre' }] : [])
+  ];
+
+  root.innerHTML = `
+    <!-- Campaign Header Bar -->
+    <div class="dossier-box p-3.5 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-mono text-base font-black uppercase">${escapeHTML(c.name)}</span>
+          <span class="font-mono text-[10px] font-black px-2 py-0.5 ${isGM ? 'bg-red-800 text-white' : 'bg-black text-white dark:bg-white dark:text-black'} rounded-sm">
+            ${isGM ? '👑 MESTRE' : '🛡 JOGADOR'}
+          </span>
+          <span class="font-mono text-[11px] font-black px-2 py-0.5 border border-current rounded-sm">CÓDIGO: ${escapeHTML(c.code)}</span>
+        </div>
+        <p class="text-[11px] opacity-75 mt-0.5">Mestre: ${escapeHTML(c.gmName)} • ${currentUser ? '☁ Sincronização em tempo real ativa' : '💾 Modo Local (entre com Google para sincronizar online)'}</p>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <button onclick="copyCampaignInvite(false)" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">📋 Copiar Código</button>
+        <button onclick="copyCampaignInvite(true)" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">🔗 Link Convite</button>
+        ${state ? `<button onclick="linkCurrentSurvivorToCampaign()" class="btn-tactical-solid px-2.5 py-1 text-[10px] rounded-sm">↻ Vincular Ficha (${escapeHTML(state.name || 'Atual')})</button>` : ''}
+        ${(!currentUser || c.gmUid === 'local_gm') ? `<button onclick="toggleLocalGmPreview()" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">${isGM ? '👁 Simular Jogador' : '👑 Voltar Mestre'}</button>` : ''}
+        <button onclick="leaveActiveCampaign()" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm text-red-700 dark:text-red-400">Sair</button>
+      </div>
+    </div>
+
+    <!-- Subtabs -->
+    <div class="flex flex-wrap gap-1.5">
+      ${subtabs.map(st => `
+        <button onclick="setCampaignSubtab('${st.id}')" class="${activeCampaignSubtab === st.id ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1.5 text-xs rounded-sm">${st.label}</button>
+      `).join('')}
+    </div>
+
+    <div id="campaign-subtab-body">${renderCampaignSubtabHTML(isGM)}</div>
+  `;
+}
+
+function renderCampaignSubtabHTML(isGM) {
+  if (activeCampaignSubtab === 'scene') return renderCampaignSceneHTML(isGM);
+  if (activeCampaignSubtab === 'settlement') return renderCampaignSettlementHTML(isGM);
+  if (activeCampaignSubtab === 'vehicle') return renderCampaignVehicleHTML(isGM);
+  if (activeCampaignSubtab === 'rules') return renderCampaignRulesHTML(isGM);
+  if (activeCampaignSubtab === 'gm' && isGM) return renderCampaignGMHTML();
+  return renderCampaignSceneHTML(isGM);
+}
+
+function renderCampaignSceneHTML(isGM) {
+  const sc = activeCampaign.scene || {};
+  const gmControls = isGM ? `
+    <div class="dossier-box p-3.5 rounded-sm space-y-3 border-red-700/70">
+      <div class="flex items-center justify-between border-b border-current pb-1.5">
+        <h4 class="font-mono text-xs font-black uppercase text-red-700 dark:text-red-400">👑 CONTROLE DO MESTRE — ABRIR FERRAMENTA DE CENA</h4>
+        ${sc.activeType ? `<button onclick="closeCampaignScene()" class="btn-danger px-2.5 py-1 text-[10px] rounded-sm">🔒 Encerrar Cena Ativa</button>` : ''}
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <!-- Fechadura -->
+        <div class="dossier-card p-2.5 rounded-sm space-y-2">
+          <div class="font-mono text-[11px] font-black uppercase">🔓 Abrir Fechadura (Crime)</div>
+          <input type="text" id="gm-lock-title" placeholder="Ex: Cofre da Delegacia" class="dossier-input w-full px-2 py-1 text-xs rounded-sm" />
+          <div class="grid grid-cols-2 gap-1.5">
+            <select id="gm-lock-count" class="dossier-input px-1.5 py-1 text-[11px] font-mono rounded-sm">
+              <option value="2">2 dados</option>
+              <option value="3" selected>3 dados</option>
+              <option value="4">4 dados</option>
+              <option value="5">5 dados</option>
+            </select>
+            <select id="gm-lock-sides" class="dossier-input px-1.5 py-1 text-[11px] font-mono rounded-sm">
+              <option value="4">d4</option>
+              <option value="6" selected>d6</option>
+              <option value="8">d8</option>
+              <option value="10">d10</option>
+              <option value="12">d12</option>
+            </select>
+          </div>
+          <select id="gm-lock-dur" class="dossier-input w-full px-1.5 py-1 text-[11px] font-mono rounded-sm">
+            ${LOCK_DURABILITIES.map(d => `<option value="${d.defaultMax}">${d.name} (${d.defaultMax} tent.)</option>`).join('')}
+          </select>
+          <input type="text" id="gm-lock-custom" placeholder="Senha fixa opcional (ex: 2-5-1)" class="dossier-input w-full px-2 py-1 text-[11px] font-mono rounded-sm" />
+          <button onclick="openCampaignLockpick()" class="btn-tactical-solid w-full py-1.5 text-[11px] rounded-sm">Abrir Fechadura</button>
+        </div>
+
+        <!-- Hacking / Explosivos -->
+        <div class="dossier-card p-2.5 rounded-sm space-y-2">
+          <div class="font-mono text-[11px] font-black uppercase">💻 Hacking / 💣 Explosivos</div>
+          <input type="text" id="gm-hack-title" placeholder="Ex: Bomba no Portão" class="dossier-input w-full px-2 py-1 text-xs rounded-sm" />
+          <select id="gm-hack-mode" class="dossier-input w-full px-1.5 py-1 text-[11px] font-mono rounded-sm">
+            <option value="1">Hacking Nível 1 (2 Chaves)</option>
+            <option value="2">Hacking Nível 2 (2 Chaves)</option>
+            <option value="3" selected>Hacking Nível 3 (3 Chaves + Anti)</option>
+            <option value="4">Hacking Nível 4 (4 Chaves + Anti)</option>
+            <option value="5">Hacking Nível 5 (5 Chaves + 2 Anti)</option>
+            <option value="defuse">💣 Desarmar Explosivo (Nível 3)</option>
+            <option value="arm">💣 Armar Explosivo (1 Chave 4d)</option>
+          </select>
+          <div class="grid grid-cols-2 gap-1.5">
+            <input type="text" id="gm-hack-dice" placeholder="Dados (ex: d6,d8,d8)" class="dossier-input px-2 py-1 text-[11px] font-mono rounded-sm" />
+            <input type="number" id="gm-hack-attempts" min="1" placeholder="Tent. (auto)" class="dossier-input px-2 py-1 text-[11px] font-mono rounded-sm" />
+          </div>
+          <button onclick="openCampaignHacking()" class="btn-tactical-solid w-full py-1.5 text-[11px] rounded-sm">Abrir Hacking/Explosivo</button>
+        </div>
+
+        <!-- Furtividade -->
+        <div class="dossier-card p-2.5 rounded-sm space-y-2">
+          <div class="font-mono text-[11px] font-black uppercase">👁 Furtividade em Grupo</div>
+          <input type="text" id="gm-stealth-title" placeholder="Ex: Pátio com Vigias" class="dossier-input w-full px-2 py-1 text-xs rounded-sm" />
+          <select id="gm-stealth-dice" class="dossier-input w-full px-1.5 py-1 text-[11px] font-mono rounded-sm">
+            <option value="1d6">Vigia Menor (1d6)</option>
+            <option value="2d6" selected>Vigia Alerta (2d6)</option>
+            <option value="2d8">Patrulha Treinada (2d8)</option>
+            <option value="2d10">Sniper / Sensor (2d10)</option>
+          </select>
+          <button onclick="openCampaignStealth()" class="btn-tactical-solid w-full py-1.5 text-[11px] rounded-sm">Abrir Cena de Furtividade</button>
+        </div>
+      </div>
+    </div>
+  ` : '';
+
+  let activeChallengeHTML = `
+    <div class="dossier-box p-6 text-center rounded-sm">
+      <p class="font-mono text-sm font-bold uppercase mb-1">Nenhuma Ferramenta de Cena aberta pelo Mestre</p>
+      <p class="text-xs opacity-75">Quando o Mestre abrir uma Fechadura, Terminal, Explosivo ou Cena de Furtividade, o desafio aparecerá aqui em tempo real.</p>
+    </div>
+  `;
+
+  if (sc.activeType === 'lockpick' && sc.lockpick) {
+    const lk = sc.lockpick;
+    const ended = lk.won || lk.jammed;
+    activeChallengeHTML = `
+      <div class="dossier-box p-4 rounded-sm space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-current pb-2">
+          <div>
+            <span class="font-mono text-sm font-black uppercase">🔓 ${escapeHTML(sc.title || 'Fechadura')}</span>
+            <span class="ml-2 font-mono text-xs px-2 py-0.5 border border-current rounded-sm">${lk.count}d${lk.sides}</span>
+          </div>
+          <span class="font-mono text-xs font-bold">Tentativas da Mesa: ${lk.attemptsUsed} / ${lk.maxAttempts}</span>
+        </div>
+        ${isGM ? `<div class="p-2 bg-red-900/15 border border-red-700 rounded-sm font-mono text-xs"><b>👑 Visão do Mestre — Senha Oculta:</b> ${lk.secret.join(' – ')}</div>` : ''}
+        ${!ended ? `
+          <div class="flex items-center gap-2 flex-wrap">
+            ${lk.secret.map((_, i) => `
+              <input type="number" id="camp-lock-guess-${i}" min="1" max="${lk.sides}" value="${lk.lastGuess?.[i] || 1}" class="dossier-input w-14 py-1.5 text-center font-mono text-base font-black rounded-sm" />
+            `).join('')}
+            <button onclick="submitCampaignLockGuess()" class="btn-tactical-solid px-4 py-2 text-xs rounded-sm">Testar Combinação</button>
+          </div>
+        ` : `
+          <div class="p-3 rounded-sm font-mono text-xs font-black text-white ${lk.won ? 'bg-emerald-700' : 'bg-red-800'}">
+            ${lk.won ? '🔓 FECHADURA DESTRANCADA!' : `✕ MECANISMO EMPERROU!`}
+          </div>
+        `}
+        <div class="space-y-1 max-h-48 overflow-y-auto">
+          ${(lk.log || []).map(entry => `
+            <div class="flex items-center gap-1.5 font-mono text-[11px] flex-wrap">
+              <span class="opacity-60">#${entry.num} (${escapeHTML(entry.actor || '')})</span>
+              ${entry.pins.map(p => `<span class="px-1.5 py-0.5 border rounded-sm font-bold ${p.cls}">${p.val}: ${p.label}</span>`).join('')}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  } else if (sc.activeType === 'hacking' && sc.hacking) {
+    const hk = sc.hacking;
+    const ended = hk.won || hk.locked;
+    activeChallengeHTML = `
+      <div class="dossier-box p-4 rounded-sm space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-current pb-2">
+          <div>
+            <span class="font-mono text-sm font-black uppercase">${hk.mode === 'defuse' || hk.mode === 'arm' ? '💣' : '💻'} ${escapeHTML(sc.title || 'Terminal')}</span>
+            <span class="ml-2 font-mono text-xs px-2 py-0.5 border border-current rounded-sm">Dados: ${hk.diceSizes.map(d => 'd' + d).join(', ')}</span>
+          </div>
+          <span class="font-mono text-xs font-bold">Chave ${hk.currentKey}/${hk.totalKeys} • Tent.: ${hk.attemptsUsed}/${hk.maxAttempts}${hk.antiValues?.length ? ` • 🛡 Anti (${hk.antiValues.length}x d${hk.antiDie})` : ''}</span>
+        </div>
+        ${isGM ? `<div class="p-2 bg-red-900/15 border border-red-700 rounded-sm font-mono text-xs"><b>👑 Visão do Mestre — Senha:</b> ${hk.secret.join(' – ')}${hk.antiValues?.length ? ` | <b>Antihacking:</b> [${hk.antiValues.join(', ')}]` : ''}</div>` : ''}
+        ${!ended ? `
+          <div class="flex items-center gap-2 flex-wrap">
+            ${hk.diceSizes.map((sides, i) => `
+              <input type="number" id="camp-hack-guess-${i}" min="1" max="${sides}" value="${hk.lastGuess?.[i] || 1}" title="d${sides}" class="dossier-input w-14 py-1.5 text-center font-mono text-base font-black rounded-sm" />
+            `).join('')}
+            <button onclick="submitCampaignHackGuess()" class="btn-tactical-solid px-4 py-2 text-xs rounded-sm">Enviar Código</button>
+          </div>
+        ` : `
+          <div class="p-3 rounded-sm font-mono text-xs font-black text-white ${hk.won ? 'bg-emerald-700' : 'bg-red-800'}">
+            ${hk.won ? '✓ DESAFIO CONCLUÍDO COM SUCESSO!' : '🚨 SISTEMA TRAVADO / DETONAÇÃO!'}
+          </div>
+        `}
+        <div class="space-y-1 max-h-48 overflow-y-auto">
+          ${(hk.log || []).map(entry => entry.antiTriggered
+            ? `<div class="p-1.5 bg-red-800 text-white font-mono text-[11px] font-bold rounded-sm">⚠ #${entry.num} (${escapeHTML(entry.actor || '')}) ANTIHACKING ACIONADO (${entry.hitVal})! Combinação rerrolada!</div>`
+            : `<div class="flex items-center gap-1.5 font-mono text-[11px] flex-wrap"><span class="opacity-60">#${entry.num} (${escapeHTML(entry.actor || '')})</span>${entry.pins.map(p => `<span class="px-1.5 py-0.5 border rounded-sm font-bold ${p.cls}">${p.val}: ${p.label}</span>`).join('')}</div>`
+          ).join('')}
+        </div>
+      </div>
+    `;
+  } else if (sc.activeType === 'stealth' && sc.stealth) {
+    const st = sc.stealth;
+    activeChallengeHTML = `
+      <div class="dossier-box p-4 rounded-sm space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-current pb-2">
+          <span class="font-mono text-sm font-black uppercase">👁 ${escapeHTML(sc.title || 'Furtividade')} (${escapeHTML(st.guardDiceStr)})</span>
+          ${isGM ? `<button onclick="rollCampaignStealthGuard()" class="btn-danger px-3 py-1.5 text-xs rounded-sm">🎲 Rolar Percepção do Vigia</button>` : ''}
+        </div>
+        <p class="text-xs opacity-80">Gere suas Coordenadas na Pág. 03 e clique em <b>↻ Vincular Ficha</b> para que o Vigia teste contra seu grupo.</p>
+        <div class="space-y-1.5 max-h-48 overflow-y-auto">
+          ${(st.log || []).map(l => `
+            <div class="dossier-card p-2 rounded-sm font-mono text-xs">
+              <b>[${l.time}] Vigia rolou: [${l.rolls.join(', ')}]</b>
+              <div class="${l.hits.length ? 'text-red-600 dark:text-red-400 font-bold' : 'text-emerald-700 dark:text-emerald-400'}">
+                ${l.hits.length ? l.hits.join(' | ') : 'Nenhuma coordenada descoberta!'}
+              </div>
+            </div>
+          `).join('') || '<p class="text-xs opacity-60 italic">Aguardando primeira rolagem de vigilância.</p>'}
+        </div>
+      </div>
+    `;
+  }
+
+  return `${gmControls}${activeChallengeHTML}`;
+}
+
+function renderCampaignSettlementHTML(isGM) {
+  const s = activeCampaign.settlement;
+  const sizeObj = SETTLEMENT_SIZES[s.size] || SETTLEMENT_SIZES.improvisado;
+  const locObj = SETTLEMENT_LOCATIONS[s.location] || SETTLEMENT_LOCATIONS.rural;
+  const maxImp = s.location === 'movel' ? 2 : sizeObj.maxImprovements;
+
+  const totalSec = (locObj.initSecurity || 0) + (parseInt(s.securityBonus, 10) || 0) + s.improvements.reduce((acc, id) => {
+    const imp = SETTLEMENT_IMPROVEMENTS.find(i => i.id === id);
+    return acc + (imp?.secBonus || 0);
+  }, 0);
+  const totalMoral = (parseInt(s.moral, 10) || 0) + s.improvements.reduce((acc, id) => {
+    const imp = SETTLEMENT_IMPROVEMENTS.find(i => i.id === id);
+    return acc + (imp?.moralBonus || 0);
+  }, 0);
+  const consumption = Math.max(1, Math.ceil((s.pop || 0) / 5));
+  const production = (locObj.supplyProd || 0) + s.improvements.reduce((acc, id) => {
+    const imp = SETTLEMENT_IMPROVEMENTS.find(i => i.id === id);
+    return acc + (imp?.supplyBonus || 0);
+  }, 0);
+
+  return `
+    <div class="space-y-4">
+      <div class="dossier-box p-3.5 rounded-sm grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase mb-1">Nome do Assentamento</label>
+          <input type="text" value="${escapeAttr(s.name)}" oninput="updateSettlementField('name', this.value)" class="dossier-input w-full px-2.5 py-1.5 text-xs font-bold rounded-sm" />
+        </div>
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase mb-1">Porte / Capacidade</label>
+          <select onchange="updateSettlementField('size', this.value)" class="dossier-input w-full px-2 py-1.5 text-xs rounded-sm">
+            ${Object.entries(SETTLEMENT_SIZES).map(([k, v]) => `<option value="${k}" ${s.size === k ? 'selected' : ''}>${v.name} (máx ${v.maxPop} hab / ${v.maxImprovements} melh.)</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase mb-1">Localização</label>
+          <select onchange="updateSettlementField('location', this.value)" class="dossier-input w-full px-2 py-1.5 text-xs rounded-sm">
+            ${Object.entries(SETTLEMENT_LOCATIONS).map(([k, v]) => `<option value="${k}" ${s.location === k ? 'selected' : ''}>${v.name}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      <!-- KPIs -->
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div class="dossier-card p-2.5 rounded-sm text-center">
+          <span class="block font-mono text-[10px] uppercase opacity-75">População (máx ${sizeObj.maxPop})</span>
+          <input type="number" min="0" value="${s.pop}" oninput="updateSettlementField('pop', parseInt(this.value,10)||0)" class="dossier-input w-16 mx-auto mt-1 text-center font-mono text-base font-black rounded-sm" />
+        </div>
+        <div class="dossier-card p-2.5 rounded-sm text-center">
+          <span class="block font-mono text-[10px] uppercase opacity-75">Suprimentos</span>
+          <input type="number" min="0" value="${s.supplies}" oninput="updateSettlementField('supplies', parseInt(this.value,10)||0)" class="dossier-input w-16 mx-auto mt-1 text-center font-mono text-base font-black rounded-sm" />
+          <span class="block font-mono text-[9px] opacity-70 mt-0.5">+${production} prod / -${consumption} cons</span>
+        </div>
+        <div class="dossier-card p-2.5 rounded-sm text-center">
+          <span class="block font-mono text-[10px] uppercase opacity-75">Materiais</span>
+          <input type="number" min="0" value="${s.materials}" oninput="updateSettlementField('materials', parseInt(this.value,10)||0)" class="dossier-input w-16 mx-auto mt-1 text-center font-mono text-base font-black rounded-sm" />
+        </div>
+        <div class="dossier-card p-2.5 rounded-sm text-center">
+          <span class="block font-mono text-[10px] uppercase opacity-75">Segurança Total</span>
+          <div class="font-mono text-xl font-black mt-1">${totalSec}</div>
+          <span class="block font-mono text-[9px] opacity-70">Base ${locObj.initSecurity} + Melh.</span>
+        </div>
+        <div class="dossier-card p-2.5 rounded-sm text-center">
+          <span class="block font-mono text-[10px] uppercase opacity-75">Moral</span>
+          <div class="font-mono text-xl font-black mt-1">${totalMoral}</div>
+          <button onclick="runSettlementCycle()" class="btn-danger w-full py-1 mt-1 text-[10px] rounded-sm">▶ Turno (Ciclo ${s.cycle})</button>
+        </div>
+      </div>
+
+      <!-- Melhorias -->
+      <div class="dossier-box p-3.5 rounded-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-current pb-2 mb-3">
+          <div>
+            <h4 class="font-mono text-xs font-black uppercase">🛠 MELHORIAS DO ASSENTAMENTO (${s.improvements.length} / ${maxImp})</h4>
+            <p class="text-[11px] opacity-75">${escapeHTML(locObj.risk)}</p>
+          </div>
+          <label class="flex items-center gap-1.5 text-xs font-mono cursor-pointer">
+            <input type="checkbox" ${s.devPlanActive ? 'checked' : ''} onchange="toggleSettlementDevPlan()" class="accent-black dark:accent-white" />
+            <span>Plano de Desenvolvimento (½ Custo)</span>
+          </label>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${SETTLEMENT_IMPROVEMENTS.map(imp => {
+            const built = s.improvements.includes(imp.id);
+            const cost = getImprovementCost(imp);
+            return `
+              <div class="dossier-card p-2.5 rounded-sm flex items-start justify-between gap-2 ${built ? 'border-emerald-700' : ''}">
+                <div class="min-w-0">
+                  <div class="font-mono text-xs font-black uppercase">${built ? '✓ ' : ''}${escapeHTML(imp.name)}</div>
+                  <div class="font-mono text-[10px] opacity-75">Custo: ${cost} Mat. • ${escapeHTML(imp.skill)}</div>
+                  <p class="text-[11px] opacity-85 mt-0.5">${escapeHTML(imp.effect)}</p>
+                </div>
+                <button onclick="toggleSettlementImprovement('${imp.id}')" class="${built ? 'btn-tactical' : 'btn-tactical-solid'} px-2.5 py-1 text-[10px] rounded-sm shrink-0">
+                  ${built ? 'Remover' : 'Construir'}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <!-- NPCs & Eventos -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="dossier-box p-3.5 rounded-sm space-y-2.5">
+          <h4 class="font-mono text-xs font-black uppercase border-b border-current pb-1.5">🤝 Escala de Relação com NPCs &amp; Facções</h4>
+          <div class="flex gap-1.5">
+            <input type="text" id="npc-new-name" placeholder="Nome / Facção" class="dossier-input flex-1 px-2 py-1 text-xs rounded-sm" />
+            <input type="text" id="npc-new-role" placeholder="Papel" class="dossier-input w-24 px-2 py-1 text-xs rounded-sm" />
+            <button onclick="addSettlementNPC()" class="btn-tactical-solid px-2.5 py-1 text-xs rounded-sm">+</button>
+          </div>
+          <div class="space-y-1.5 max-h-52 overflow-y-auto">
+            ${(s.npcs || []).map((npc, idx) => `
+              <div class="dossier-card p-2 rounded-sm flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-mono text-xs font-black truncate">${escapeHTML(npc.name)} <span class="opacity-70 font-normal">(${escapeHTML(npc.role)})</span></div>
+                  <div class="flex gap-1 mt-1">
+                    ${NPC_RELATION_STAGES.map(st => `
+                      <button onclick="setSettlementNPCRelation(${idx}, ${st.stage})" title="${escapeAttr(st.desc)}" class="${npc.stage === st.stage ? 'btn-tactical-solid' : 'btn-tactical'} px-1.5 py-0.5 text-[9px] rounded-sm">${st.stage}. ${st.name}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <button onclick="removeSettlementNPC(${idx})" class="text-red-700 font-mono text-xs px-1">✕</button>
+              </div>
+            `).join('') || '<p class="text-xs opacity-60 italic">Nenhum NPC ou facção registrada.</p>'}
+          </div>
+        </div>
+
+        <div class="dossier-box p-3.5 rounded-sm space-y-2">
+          <h4 class="font-mono text-xs font-black uppercase border-b border-current pb-1.5">📜 Diário de Ciclos &amp; Eventos (1d10)</h4>
+          <div class="space-y-1.5 max-h-56 overflow-y-auto">
+            ${(s.eventsLog || []).map(ev => `
+              <div class="dossier-card p-2 rounded-sm text-xs">
+                <div class="font-mono font-black">${escapeHTML(ev.title)}</div>
+                <div class="opacity-80 text-[11px]">${escapeHTML(ev.desc)}</div>
+              </div>
+            `).join('') || '<p class="text-xs opacity-60 italic">Clique em ▶ Turno para rodar o primeiro ciclo semanal.</p>'}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCampaignVehicleHTML(isGM) {
+  const v = activeCampaign.vehicle;
+  const m = VEHICLE_MODELS[v.model] || VEHICLE_MODELS.carro;
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="dossier-box p-3.5 rounded-sm space-y-3">
+        <h4 class="font-mono text-xs font-black uppercase border-b border-current pb-1.5">🚐 Veículo do Grupo</h4>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-mono text-[10px] font-bold uppercase mb-1">Modelo</label>
+            <select onchange="changeVehicleModel(this.value)" class="dossier-input w-full px-2 py-1.5 text-xs rounded-sm">
+              ${Object.entries(VEHICLE_MODELS).map(([k, val]) => `<option value="${k}" ${v.model === k ? 'selected' : ''}>${val.name}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block font-mono text-[10px] font-bold uppercase mb-1">Apelido / Placa</label>
+            <input type="text" value="${escapeAttr(v.name)}" oninput="updateVehicleField('name', this.value)" class="dossier-input w-full px-2 py-1.5 text-xs rounded-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="dossier-card p-2 rounded-sm">
+            <span class="block font-mono text-[10px] uppercase opacity-75">PV (${m.pvMax} máx)</span>
+            <input type="number" min="0" value="${v.pvCurrent}" oninput="updateVehicleField('pvCurrent', parseInt(this.value,10)||0)" class="dossier-input w-14 mx-auto mt-1 text-center font-mono text-sm font-black rounded-sm" />
+          </div>
+          <div class="dossier-card p-2 rounded-sm">
+            <span class="block font-mono text-[10px] uppercase opacity-75">PP / Desloc.</span>
+            <div class="font-mono text-sm font-black mt-1">${m.pp} PP • ${m.speed}</div>
+          </div>
+          <div class="dossier-card p-2 rounded-sm">
+            <span class="block font-mono text-[10px] uppercase opacity-75">Combustível (${m.fuelMax})</span>
+            <input type="number" min="0" value="${v.fuel}" oninput="updateVehicleField('fuel', parseInt(this.value,10)||0)" class="dossier-input w-14 mx-auto mt-1 text-center font-mono text-sm font-black rounded-sm" />
+          </div>
+        </div>
+        <div class="text-[11px] opacity-80">Capacidade: <b>${m.capacity}</b></div>
+        <div>
+          <label class="block font-mono text-[10px] font-bold uppercase mb-1">Porta-Malas / Notas</label>
+          <textarea rows="2" oninput="updateVehicleField('cargoNotes', this.value)" class="dossier-input w-full px-2 py-1.5 text-xs rounded-sm">${escapeHTML(v.cargoNotes || '')}</textarea>
+        </div>
+        <div class="pt-2 border-t border-current/30">
+          <span class="block font-mono text-[10px] font-bold uppercase mb-1.5">💥 Rolador de Colisão (Reflexos para Metade)</span>
+          <div class="flex flex-wrap gap-1.5">
+            <button onclick="rollVehicleCollision('baixa')" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">Baixa (2d6 / DT 10)</button>
+            <button onclick="rollVehicleCollision('media')" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">Média (3d6 / DT 13)</button>
+            <button onclick="rollVehicleCollision('alta')" class="btn-danger px-2.5 py-1 text-[10px] rounded-sm">Alta (4d6 / DT 16)</button>
+          </div>
+          ${lastCollisionResult ? `<div class="mt-2 p-2 dossier-card rounded-sm font-mono text-xs"><b>${lastCollisionResult.label}:</b> ${lastCollisionResult.total} de dano [${lastCollisionResult.rolls.join(' + ')}] (DT ${lastCollisionResult.dt})</div>` : ''}
+        </div>
+      </div>
+
+      <div class="dossier-box p-3.5 rounded-sm space-y-2.5">
+        <div class="flex items-center justify-between border-b border-current pb-1.5">
+          <h4 class="font-mono text-xs font-black uppercase">👥 Sobreviventes da Campanha (${activeCampaign.roster.length})</h4>
+          ${state ? `<button onclick="linkCurrentSurvivorToCampaign()" class="btn-tactical-solid px-2.5 py-1 text-[10px] rounded-sm">↻ Atualizar Minha Ficha</button>` : ''}
+        </div>
+        <div class="space-y-2 max-h-96 overflow-y-auto">
+          ${(activeCampaign.roster || []).map(r => `
+            <div class="dossier-card p-2.5 rounded-sm flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-mono text-xs font-black uppercase">${escapeHTML(r.name)} <span class="opacity-70 font-normal">(${escapeHTML(r.summary)})</span></div>
+                <div class="font-mono text-[11px] mt-0.5">PV: <b>${r.pvCurrent}/${r.pvMax}</b> • PC: <b>${r.pcCurrent}/${r.pcMax}</b> • Guarda: <b>${r.guarda}</b> • Estresse: <b>${r.stress}/6</b></div>
+                ${r.conditions?.length ? `<div class="text-[10px] text-red-700 dark:text-red-400 mt-0.5">Condições: ${r.conditions.join(', ')}</div>` : ''}
+              </div>
+              ${isGM ? `<button onclick="removeRosterMember('${escapeAttr(r.survivorId)}')" class="text-red-700 font-mono text-xs px-1">✕</button>` : ''}
+            </div>
+          `).join('') || '<p class="text-xs opacity-60 italic">Nenhum sobrevivente vinculado ainda. Clique em "↻ Atualizar Minha Ficha".</p>'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCampaignRulesHTML(isGM) {
+  const rules = activeCampaign.optionalRules || {};
+  return `
+    <div class="dossier-box p-4 rounded-sm space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2 border-b border-current pb-2">
+        <div>
+          <h4 class="font-mono text-xs font-black uppercase">⚙ REGRAS OPCIONAIS DA MESA (BETA 1.0)</h4>
+          <p class="text-[11px] opacity-75">${isGM ? 'Como Mestre, você ativa ou desativa as regras abaixo para toda a campanha.' : 'Visualização das regras ativas definidas pelo Mestre.'}</p>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="exportCampaignJSON()" class="btn-tactical px-3 py-1.5 text-[10px] rounded-sm">💾 Exportar Campanha JSON</button>
+          <label class="btn-tactical px-3 py-1.5 text-[10px] rounded-sm cursor-pointer">
+            📂 Importar JSON
+            <input type="file" accept=".json" class="hidden" onchange="importCampaignJSON(event)" />
+          </label>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        ${OPTIONAL_RULES_LIST.map(r => {
+          const active = !!rules[r.id];
+          return `
+            <div class="dossier-card p-3 rounded-sm flex items-start justify-between gap-2 ${active ? 'border-emerald-700' : ''}">
+              <div>
+                <div class="font-mono text-xs font-black uppercase">${active ? '✓ ' : ''}${escapeHTML(r.name)}</div>
+                <p class="text-[11px] opacity-80 mt-0.5">${escapeHTML(r.desc)}</p>
+              </div>
+              ${isGM ? `
+                <button onclick="toggleCampaignOptionalRule('${r.id}')" class="${active ? 'btn-tactical-solid' : 'btn-tactical'} px-2.5 py-1 text-[10px] rounded-sm shrink-0">
+                  ${active ? 'Ativa' : 'Off'}
+                </button>
+              ` : `<span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current rounded-sm shrink-0">${active ? 'ATIVA' : 'OFF'}</span>`}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderCampaignGMHTML() {
+  return `
+    <div class="space-y-4">
+      <!-- Bestiary & Modular Threat Builder -->
+      <div class="dossier-box p-3.5 rounded-sm space-y-3">
+        <h4 class="font-mono text-xs font-black uppercase border-b border-current pb-1.5">👹 ADICIONAR AMEAÇA AO COMBATE</h4>
+        <div class="flex flex-wrap gap-1.5">
+          ${BESTIARY_PRESETS.map(b => `
+            <button onclick="addThreatFromPreset('${b.id}')" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">+ ${escapeHTML(b.name)} (${b.pv} PV)</button>
+          `).join('')}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-current/20">
+          <input type="text" id="gm-thr-name" placeholder="Nome customizado" class="dossier-input px-2 py-1 text-xs rounded-sm" />
+          <select id="gm-thr-chassis" class="dossier-input px-2 py-1 text-xs rounded-sm">
+            ${Object.entries(THREAT_CHASSIS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}
+          </select>
+          <select id="gm-thr-profile" class="dossier-input px-2 py-1 text-xs rounded-sm">
+            ${Object.entries(THREAT_PROFILES).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}
+          </select>
+          <select id="gm-thr-trait" class="dossier-input px-2 py-1 text-xs rounded-sm">
+            <option value="">-- Traço inicial --</option>
+            ${THREAT_TRAITS.map(t => `<option value="${t.id}">${t.family}: ${t.name}</option>`).join('')}
+          </select>
+          <button onclick="addCustomThreat()" class="btn-danger px-3 py-1 text-xs rounded-sm">+ Criar Modular</button>
+        </div>
+      </div>
+
+      ${lastThreatRollResult ? `
+        <div class="p-3 dossier-card border-red-700 rounded-sm font-mono text-xs">
+          <b>${escapeHTML(lastThreatRollResult.title)}</b> — ${escapeHTML(lastThreatRollResult.detail)}
+        </div>
+      ` : ''}
+
+      <!-- Active Threats Tracker -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        ${(activeCampaign.threats || []).map(t => {
+          const hasRecusa = (t.traits || []).includes('recusa_cair');
+          const nextRecusa = Math.min(6, (t.at0PvRolls || 0) + 1);
+          return `
+            <div class="dossier-card p-3 rounded-sm space-y-2 ${t.defeated ? 'opacity-60 border-red-800' : ''}">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="font-mono text-xs font-black uppercase">${t.defeated ? '☠ ' : ''}${escapeHTML(t.name)}</div>
+                  <div class="font-mono text-[10px] opacity-75">Guarda: ${t.guard} • PP: ${t.pp} • Desloc.: ${t.speed}</div>
+                </div>
+                <button onclick="removeThreat('${t.id}')" class="text-red-700 font-mono text-xs px-1">✕</button>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-mono text-xs font-black text-red-700 dark:text-red-400">PV: ${t.pvCurrent}/${t.pvMax}</span>
+                <button onclick="adjustThreatPV('${t.id}', -5)" class="btn-accent-pv px-2 py-0.5 text-[10px] rounded-sm">-5</button>
+                <button onclick="adjustThreatPV('${t.id}', -1)" class="btn-accent-pv px-2 py-0.5 text-[10px] rounded-sm">-1</button>
+                <button onclick="adjustThreatPV('${t.id}', 1)" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">+1</button>
+                <button onclick="rollThreatAction('${t.id}', 'atk')" class="btn-tactical-solid px-2 py-0.5 text-[10px] rounded-sm">⚔ Atacar</button>
+                <button onclick="rollThreatAction('${t.id}', 'perc')" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">👁 Perc.</button>
+              </div>
+              ${(hasRecusa && t.pvCurrent <= 0 && !t.defeated) ? `
+                <button onclick="rollThreatRecusaEmCair('${t.id}')" class="btn-danger w-full py-1.5 text-[11px] rounded-sm">
+                  🎲 Testar Recusa em Cair (${nextRecusa}d6 — cai no 6)
+                </button>
+              ` : ''}
+              <div class="text-[10px] opacity-80">
+                ${(t.traits || []).map(trId => {
+                  const tr = THREAT_TRAITS.find(x => x.id === trId);
+                  return tr ? `<b>${escapeHTML(tr.name)}:</b> ${escapeHTML(tr.desc)}` : trId;
+                }).join(' • ')}
+              </div>
+            </div>
+          `;
+        }).join('') || '<p class="text-xs opacity-60 italic">Nenhuma ameaça ativa no rastreador.</p>'}
+      </div>
+
+      <!-- Loot & Noise Generator -->
+      <div class="dossier-box p-3.5 rounded-sm space-y-2.5">
+        <h4 class="font-mono text-xs font-black uppercase border-b border-current pb-1.5">🎒 GERADOR DE SAQUE &amp; BARULHO</h4>
+        <div class="flex flex-wrap gap-1.5">
+          ${Object.entries(LOOT_TABLE).map(([k, v]) => `
+            <button onclick="rollCampaignLoot('${k}')" class="btn-tactical-solid px-3 py-1.5 text-[11px] rounded-sm">🎲 Saquear: ${escapeHTML(v.name)}</button>
+          `).join('')}
+        </div>
+        ${(activeCampaign.lootLog || []).length ? `
+          <div class="space-y-1 max-h-36 overflow-y-auto">
+            ${activeCampaign.lootLog.map(l => `
+              <div class="dossier-card p-2 rounded-sm font-mono text-[11px]">
+                <b>[${l.time}] ${escapeHTML(l.zone)}</b> (${l.rarity}, 1d6=${l.roll}): <span class="text-emerald-700 dark:text-emerald-400 font-bold">${escapeHTML(l.item)}</span> — ${escapeHTML(l.noise)}
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
 // =============================================================================
 // 14. EXPOSE HANDLERS TO WINDOW (COMPATIBLE WITH ES MODULES + INLINE HTML)
 // =============================================================================
@@ -4279,7 +5922,49 @@ Object.assign(window, {
   wizardSetD6Attr,
   wizardToggleSkill,
   wizardFilterArch,
-  finishCreationWizard
+  finishCreationWizard,
+  adjustItemUses,
+  setInfectionStage,
+  rollSeriousInjury,
+  removeSeriousInjury,
+  openCampaignQuickAccess,
+  createNewCampaign,
+  joinCampaignByCode,
+  openSavedCampaign,
+  leaveActiveCampaign,
+  removeSavedCampaignMeta,
+  copyCampaignInvite,
+  setCampaignSubtab,
+  toggleLocalGmPreview,
+  linkCurrentSurvivorToCampaign,
+  removeRosterMember,
+  openCampaignLockpick,
+  submitCampaignLockGuess,
+  openCampaignHacking,
+  submitCampaignHackGuess,
+  openCampaignStealth,
+  rollCampaignStealthGuard,
+  closeCampaignScene,
+  updateSettlementField,
+  toggleSettlementDevPlan,
+  toggleSettlementImprovement,
+  runSettlementCycle,
+  addSettlementNPC,
+  setSettlementNPCRelation,
+  removeSettlementNPC,
+  changeVehicleModel,
+  updateVehicleField,
+  rollVehicleCollision,
+  toggleCampaignOptionalRule,
+  exportCampaignJSON,
+  importCampaignJSON,
+  addThreatFromPreset,
+  addCustomThreat,
+  adjustThreatPV,
+  rollThreatRecusaEmCair,
+  rollThreatAction,
+  removeThreat,
+  rollCampaignLoot
 });
 
 document.addEventListener('DOMContentLoaded', init);
