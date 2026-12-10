@@ -1,5 +1,5 @@
 // =============================================================================
-// DECLÍNIO: RPG (ALFA 0.1) — BANCO DE DADOS OFICIAL DO SISTEMA
+// DECLÍNIO: RPG (BETA 1.1+ PARANORMALSUP) — BANCO DE DADOS OFICIAL DO SISTEMA
 // =============================================================================
 
 export const DICE_STEPS = ['d4', 'd6', 'd8', 'd10', 'd12'];
