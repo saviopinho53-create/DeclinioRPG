@@ -1,5 +1,5 @@
 // =============================================================================
-// FIREBASE MODULE (AUTH + CLOUD FIRESTORE WITH DEBOUNCE & REALTIME SYNC)
+// FIREBASE MODULE (AUTH + CLOUD FIRESTORE: SURVIVORS & SHARED CAMPAIGNS)
 // =============================================================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
@@ -14,6 +14,7 @@ import {
 import {
   getFirestore,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
   collection,
@@ -35,9 +36,11 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const provider = new GoogleAuthProvider();
 
-// Debounce timers per survivor ID to prevent firing Firestore writes on every keystroke
+// Debounce timers per survivor ID / campaign code
 const pendingSaves = new Map();
+const pendingCampaignSaves = new Map();
 let activeUnsubscribe = null;
+let activeCampaignUnsubscribe = null;
 
 getRedirectResult(auth).catch((err) => {
   console.error("Redirect auth error:", err);
@@ -52,12 +55,14 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
     if (typeof onToast === "function") onToast(msg);
   };
 
+  // ===========================================================================
+  // SURVIVORS SYNC
+  // ===========================================================================
   async function saveSurvivorImmediate(uid, survivorObj) {
     if (!uid || !survivorObj || !survivorObj.id) return;
     try {
       setStatus("↻ Salvando na nuvem...");
       const ref = doc(db, "users", uid, "survivors", survivorObj.id);
-      // Overwrite full document cleanly so removed fields/items don't linger via merge
       await setDoc(ref, JSON.parse(JSON.stringify(survivorObj)));
       setStatus("☁ Sincronizado com a nuvem");
     } catch (err) {
@@ -188,6 +193,129 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
     }
   }
 
+  // ===========================================================================
+  // SHARED CAMPAIGNS SYNC (campaigns/{code} + users/{uid}/campaigns/{code})
+  // ===========================================================================
+  async function saveCampaignImmediate(campaignObj) {
+    if (!campaignObj || !campaignObj.code) return false;
+    try {
+      setStatus("↻ Salvando campanha...");
+      const ref = doc(db, "campaigns", campaignObj.code);
+      await setDoc(ref, JSON.parse(JSON.stringify(campaignObj)));
+      setStatus("☁ Campanha sincronizada");
+      return true;
+    } catch (err) {
+      console.error("Campaign save error:", err);
+      setStatus("⚠ Erro ao salvar campanha");
+      return false;
+    }
+  }
+
+  function scheduleCampaignSave(campaignObj, delayMs = 600) {
+    if (!campaignObj || !campaignObj.code) return;
+    const code = campaignObj.code;
+    const copy = JSON.parse(JSON.stringify(campaignObj));
+    if (pendingCampaignSaves.has(code)) {
+      clearTimeout(pendingCampaignSaves.get(code));
+    }
+    setStatus("⋯ Salvando campanha...");
+    const timer = setTimeout(() => {
+      pendingCampaignSaves.delete(code);
+      saveCampaignImmediate(copy);
+    }, delayMs);
+    pendingCampaignSaves.set(code, timer);
+  }
+
+  async function patchCampaignFields(code, partialObj) {
+    if (!code || !partialObj) return false;
+    try {
+      const ref = doc(db, "campaigns", code);
+      await setDoc(ref, JSON.parse(JSON.stringify(partialObj)), { merge: true });
+      return true;
+    } catch (err) {
+      console.error("Campaign patch error:", err);
+      return false;
+    }
+  }
+
+  async function getCampaignByCode(code) {
+    if (!code) return null;
+    try {
+      const cleanCode = String(code).trim().toUpperCase();
+      const snap = await getDoc(doc(db, "campaigns", cleanCode));
+      return snap.exists() ? snap.data() : null;
+    } catch (err) {
+      console.error("Get campaign error:", err);
+      throw err;
+    }
+  }
+
+  async function registerUserCampaign(uid, campaignMeta) {
+    if (!uid || !campaignMeta || !campaignMeta.code) return;
+    try {
+      await setDoc(doc(db, "users", uid, "campaigns", campaignMeta.code), {
+        code: campaignMeta.code,
+        name: campaignMeta.name || "Campanha",
+        role: campaignMeta.role || "player",
+        joinedAt: Date.now()
+      });
+    } catch (err) {
+      console.error("Register user campaign error:", err);
+    }
+  }
+
+  async function unregisterUserCampaign(uid, code) {
+    if (!uid || !code) return;
+    try {
+      await deleteDoc(doc(db, "users", uid, "campaigns", code));
+    } catch (err) {
+      console.error("Unregister user campaign error:", err);
+    }
+  }
+
+  async function listUserCampaigns(uid) {
+    if (!uid) return [];
+    try {
+      const snap = await getDocs(collection(db, "users", uid, "campaigns"));
+      const list = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        if (data && data.code) list.push(data);
+      });
+      return list.sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0));
+    } catch (err) {
+      console.error("List user campaigns error:", err);
+      return [];
+    }
+  }
+
+  function subscribeCampaign(code, onUpdate, onError) {
+    unsubscribeCampaign();
+    if (!code) return;
+    const cleanCode = String(code).trim().toUpperCase();
+    activeCampaignUnsubscribe = onSnapshot(
+      doc(db, "campaigns", cleanCode),
+      (snap) => {
+        if (snap.exists()) {
+          if (typeof onUpdate === "function") onUpdate(snap.data(), snap.metadata.hasPendingWrites);
+        } else if (typeof onUpdate === "function") {
+          onUpdate(null, false);
+        }
+      },
+      (err) => {
+        console.error("Campaign realtime listener error:", err);
+        if (typeof onError === "function") onError(err);
+      }
+    );
+  }
+
+  function unsubscribeCampaign() {
+    if (typeof activeCampaignUnsubscribe === "function") {
+      activeCampaignUnsubscribe();
+      activeCampaignUnsubscribe = null;
+    }
+  }
+
   const cloudAPI = {
     login: async () => {
       try {
@@ -204,6 +332,7 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
     logout: async () => {
       try {
         stopRealtimeSync();
+        unsubscribeCampaign();
         await signOut(auth);
         notify("Você saiu da conta Google. Modo local ativo.");
       } catch (err) {
@@ -215,7 +344,17 @@ export function initFirebaseAuth({ onUserChange, onStatusChange, onCloudSnapshot
     deleteSurvivor: deleteSurvivorFromCloud,
     pullAll: pullAndMergeSurvivors,
     startRealtimeSync,
-    stopRealtimeSync
+    stopRealtimeSync,
+    // Campaigns
+    saveCampaign: scheduleCampaignSave,
+    saveCampaignImmediate,
+    patchCampaignFields,
+    getCampaignByCode,
+    registerUserCampaign,
+    unregisterUserCampaign,
+    listUserCampaigns,
+    subscribeCampaign,
+    unsubscribeCampaign
   };
 
   onAuthStateChanged(auth, async (user) => {
