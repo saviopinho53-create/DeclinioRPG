@@ -50,6 +50,8 @@ let rollerWeaponContext = null;
 let balanceState = { d1: null, d2: null, poolLeft: null, history: [] };
 let lockState = null;
 let hackState = null;
+let skillTrainedOnly = false;
+let wizardState = { open: false, isNew: true, step: 1, archSearch: '', draft: null };
 
 // =============================================================================
 // 2. SURVIVOR FACTORY & EXAMPLE (RICARDO GOMES)
@@ -74,7 +76,7 @@ function createBlankSurvivor(customName = '') {
     stress: 0,
     willpower: 0,
     fearDie: '',
-    tempStressEffect: '',
+    tempStressEffects: [],
     cover: 'none',
     reactionUsed: false,
     dyingRounds: 0,
@@ -109,6 +111,18 @@ function hydrateSurvivor(raw) {
   merged.permanentStressTargets = Array.isArray(raw.permanentStressTargets) ? [...raw.permanentStressTargets, '', '', '', ''].slice(0, 4) : ['', '', '', ''];
   merged.inventory = Array.isArray(raw.inventory) ? raw.inventory : [];
   merged.stealthCoords = Array.isArray(raw.stealthCoords) ? raw.stealthCoords : [];
+  if (Array.isArray(raw.tempStressEffects)) {
+    merged.tempStressEffects = raw.tempStressEffects.map(e =>
+      typeof e === 'string'
+        ? { id: 'ts_' + Math.random().toString(36).slice(2, 7), roll: 0, title: e, desc: '' }
+        : e
+    );
+  } else if (typeof raw.tempStressEffect === 'string' && raw.tempStressEffect.trim()) {
+    merged.tempStressEffects = [{ id: 'ts_mig', roll: 0, title: raw.tempStressEffect.trim(), desc: '' }];
+  } else {
+    merged.tempStressEffects = [];
+  }
+  delete merged.tempStressEffect;
   return merged;
 }
 
@@ -528,6 +542,8 @@ function init() {
   applyPlayMode();
   populateArquetiposSelect();
   populateRollerSkillsSelect();
+  populateTempStressSelect();
+  setupModalShortcuts();
   renderView();
   registerPWA();
 
@@ -1033,16 +1049,22 @@ function renderSheet() {
       : 'btn-tactical px-1.5 py-0.5 text-[10px] rounded-sm';
   });
 
+  const tempList = state.tempStressEffects || [];
+  const tempCountEl = document.getElementById('temp-stress-count');
+  if (tempCountEl) tempCountEl.textContent = String(tempList.length);
   const tempEl = document.getElementById('active-temp-stress');
-  if (state.tempStressEffect) {
-    tempEl.innerHTML = `
-      <div class="flex items-start justify-between gap-1 p-1.5 bg-purple-900/15 border border-purple-700/50 rounded-sm">
-        <span><b>Ativo:</b> ${escapeHTML(state.tempStressEffect)}</span>
-        <button onclick="clearTempStress()" class="font-mono font-black text-red-600 px-1 no-print" title="Encerrar efeito temporário">✕</button>
+  if (tempList.length > 0) {
+    tempEl.innerHTML = tempList.map((eff, idx) => `
+      <div class="temp-stress-tag flex items-start justify-between gap-1.5 p-1.5 rounded-sm">
+        <div class="min-w-0">
+          <span class="font-bold">${eff.roll ? `${eff.roll}. ` : ''}${escapeHTML(eff.title)}</span>
+          ${eff.desc ? `<span class="block opacity-80">${escapeHTML(eff.desc)}</span>` : ''}
+        </div>
+        <button onclick="removeTempStressEffect(${idx})" class="font-mono font-black text-red-600 dark:text-red-400 px-1 shrink-0 no-print" title="Remover este efeito">✕</button>
       </div>
-    `;
+    `).join('');
   } else {
-    tempEl.textContent = 'Nenhum efeito temporário ativo.';
+    tempEl.innerHTML = `<span class="opacity-70">Nenhum efeito temporário ativo.</span>`;
   }
 
   renderAttributes(stats.attrs);
@@ -1189,8 +1211,22 @@ function renderSkills() {
     tracker.innerHTML = `Selecione um <b>Tipo</b> e um <b>Arquétipo</b> para distribuir suas perícias.`;
   }
 
+  const skillQuery = (document.getElementById('skill-search-input')?.value || '').trim().toLowerCase();
+  const trainedBtn = document.getElementById('btn-trained-only');
+  if (trainedBtn) {
+    trainedBtn.className = skillTrainedOnly
+      ? 'btn-tactical-solid px-2 py-1 text-[10px] rounded-sm'
+      : 'btn-tactical px-2 py-1 text-[10px] rounded-sm';
+  }
+
   grid.innerHTML = categories.map(cat => {
-    const catSkills = SKILLS_DATA.filter(s => s.cat === cat);
+    const catSkills = SKILLS_DATA.filter(s => {
+      if (s.cat !== cat) return false;
+      if (skillTrainedOnly && getSkillDie(s.id) === 'd4') return false;
+      if (skillQuery && !s.name.toLowerCase().includes(skillQuery)) return false;
+      return true;
+    });
+    if (catSkills.length === 0) return '';
     return `
       <div class="dossier-box p-2.5 rounded-sm">
         <div class="flex items-center justify-between border-b border-current pb-1 mb-2">
@@ -1721,6 +1757,10 @@ function updateRollerPreview() {
   const parts = pool.map(p => `${p.label} (${p.die})`);
   let txt = `Dados: ${parts.join(' + ')}`;
   if (fear) txt += `  |  👁 Dado de Medo: ${fear}`;
+  const tempCount = (state.tempStressEffects || []).length;
+  if (tempCount > 0) {
+    txt += `  |  ⚠ ${tempCount} Estresse Temp. ativo(s)`;
+  }
   document.getElementById('roller-pool-preview').textContent = txt;
 }
 
@@ -2551,37 +2591,78 @@ function setFearDie(die) {
   showToast(die ? `👁 Dado de Medo (${die}) ativado!` : 'Dado de Medo desativado.');
 }
 
-function rollTempStress() {
-  const r = rollDie(10);
-  const entry = TEMP_STRESS_TABLE[r - 1];
+function populateTempStressSelect() {
+  const sel = document.getElementById('temp-stress-manual-select');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">-- Escolher efeito temporário (1–9) --</option>';
+  TEMP_STRESS_TABLE.filter(t => t.roll !== 10).forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = String(t.roll);
+    opt.textContent = `${t.roll}. ${t.title}`;
+    sel.appendChild(opt);
+  });
+}
+
+function toggleTempStressPicker() {
+  const el = document.getElementById('temp-stress-manual-picker');
+  if (el) el.classList.toggle('hidden');
+}
+
+function applyTempStressEntry(entry) {
+  if (!entry) return;
+  if (!Array.isArray(state.tempStressEffects)) state.tempStressEffects = [];
+
+  if (entry.roll === 10) {
+    showToast('🎲 1d10 = 10: Nada! Você engoliu o pavor e seguiu em frente.');
+    return;
+  }
+
+  let customDesc = entry.desc;
   if (entry.activatesFear) {
     state.fearDie = state.fearDie || 'd6';
-    state.tempStressEffect = `${r}. ${entry.title} (Dado de Medo ativado)`;
+    customDesc = `Dado de Medo (${state.fearDie}) ativado na ficha.`;
   } else if (entry.immediateEffect === 'pv') {
     const loss = rollDie(4);
     adjustResource('pvCurrent', -loss);
-    state.tempStressEffect = `${r}. ${entry.title}: perdeu ${loss} PV.`;
+    customDesc = `Perdeu ${loss} PV imediatamente.`;
   } else if (entry.immediateEffect === 'pc') {
     const loss = rollDie(4);
     adjustResource('pcCurrent', -loss);
-    state.tempStressEffect = `${r}. ${entry.title}: perdeu ${loss} PC.`;
+    customDesc = `Perdeu ${loss} PC imediatamente.`;
   } else if (entry.immediateEffect === 'will') {
     state.willpower = Math.max(0, state.willpower - 1);
-    state.tempStressEffect = `${r}. ${entry.title}`;
-  } else if (r === 10) {
-    state.tempStressEffect = '';
-    showToast('🎲 1d10 = 10: Nada! Você engoliu o pavor e seguiu em frente.');
-    saveAndRender();
-    return;
-  } else {
-    state.tempStressEffect = `${r}. ${entry.title} — ${entry.desc}`;
+    customDesc = 'Perdeu 1 Marcador de Vontade atual.';
   }
+
+  state.tempStressEffects.push({
+    id: 'ts_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    roll: entry.roll,
+    title: entry.title,
+    desc: customDesc
+  });
   saveAndRender();
-  showToast(`🎲 Estresse Temp. (1d10 = ${r}): ${entry.title}`);
+  showToast(`Estresse Temp. (${entry.roll}): ${entry.title}`);
 }
 
-function clearTempStress() {
-  state.tempStressEffect = '';
+function rollTempStress() {
+  const r = rollDie(10);
+  applyTempStressEntry(TEMP_STRESS_TABLE[r - 1]);
+}
+
+function addManualTempStress(rollVal) {
+  const num = parseInt(rollVal, 10);
+  if (!num) return;
+  const entry = TEMP_STRESS_TABLE.find(t => t.roll === num);
+  applyTempStressEntry(entry);
+  const sel = document.getElementById('temp-stress-manual-select');
+  if (sel) sel.value = '';
+  const picker = document.getElementById('temp-stress-manual-picker');
+  if (picker) picker.classList.add('hidden');
+}
+
+function removeTempStressEffect(idx) {
+  if (!Array.isArray(state.tempStressEffects)) return;
+  state.tempStressEffects.splice(idx, 1);
   saveAndRender();
 }
 
@@ -2728,6 +2809,16 @@ function setPermanentStressTarget(idx, targetId) {
 function openAlertRestModal() {
   const bonus = hasGenAbility('recuperacao_rapida') ? 6 : 4;
   document.getElementById('alert-rest-vitals-desc').textContent = `Recupera +${bonus} PV e +${bonus} PC.`;
+  const listEl = document.getElementById('alert-rest-temp-list');
+  const activeTemps = state.tempStressEffects || [];
+  if (listEl) {
+    listEl.innerHTML = activeTemps.map((eff, idx) => `
+      <button onclick="executeAlertRest('temp', ${idx})" class="w-full dossier-card p-2.5 rounded-sm text-left hover:opacity-80 transition border-purple-700">
+        <span class="block font-mono text-xs font-black uppercase text-purple-700 dark:text-purple-400">Opção 2B: Encerrar Estresse Temporário</span>
+        <span class="text-xs opacity-80">${eff.roll ? `${eff.roll}. ` : ''}${escapeHTML(eff.title)}</span>
+      </button>
+    `).join('');
+  }
   const modal = document.getElementById('alert-rest-modal');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
@@ -2739,21 +2830,19 @@ function closeAlertRestModal() {
   modal.classList.remove('flex');
 }
 
-function executeAlertRest(choice) {
+function executeAlertRest(choice, tempIdx = -1) {
   const stats = getDerivedStats();
   if (choice === 'vitals') {
     const bonus = hasGenAbility('recuperacao_rapida') ? 6 : 4;
     state.pvCurrent = Math.min(stats.pvMax, state.pvCurrent + bonus);
     state.pcCurrent = Math.min(stats.pcMax, state.pcCurrent + bonus);
     showToast(`Descanso Alerta: +${bonus} PV e +${bonus} PC recuperados.`);
+  } else if (choice === 'temp' && tempIdx >= 0) {
+    const removed = (state.tempStressEffects || []).splice(tempIdx, 1)[0];
+    showToast(`Descanso Alerta: "${removed?.title || 'Efeito'}" encerrado.`);
   } else {
-    if (state.tempStressEffect) {
-      state.tempStressEffect = '';
-      showToast('Descanso Alerta: Efeito de Estresse Temporário encerrado.');
-    } else {
-      state.stress = Math.max(0, state.stress - 1);
-      showToast('Descanso Alerta: -1 Marcador de Estresse removido.');
-    }
+    state.stress = Math.max(0, state.stress - 1);
+    showToast('Descanso Alerta: -1 Marcador de Estresse removido.');
   }
   closeAlertRestModal();
   saveAndRender();
@@ -2765,11 +2854,498 @@ function takeSafeRest() {
   state.pcCurrent = stats.pcMax;
   state.stress = 0;
   state.fearDie = '';
-  state.tempStressEffect = '';
+  state.tempStressEffects = [];
   state.reactionUsed = false;
   state.conditions = state.conditions.filter(c => c !== 'exausto' && c !== 'hipotermia');
   saveAndRender();
   showToast('Descanso Seguro (8h): PV/PC no máximo, Estresse, Medo e Exaustão zerados!');
+}
+
+// =============================================================================
+// 11B. SHEET INTERACTIONS: DAMAGE CALCULATOR (PP), NEW ROUND, SKILL FILTER, ESC
+// =============================================================================
+function toggleTrainedOnlySkills() {
+  skillTrainedOnly = !skillTrainedOnly;
+  renderSkills();
+}
+
+function startNewCombatRound() {
+  state.reactionUsed = false;
+  saveAndRender();
+  showToast('↻ Nova Rodada iniciada: Reação recuperada!');
+}
+
+function openDamageModal() {
+  const input = document.getElementById('damage-raw-input');
+  const ignoreCb = document.getElementById('damage-ignore-pp');
+  if (input) input.value = '4';
+  if (ignoreCb) ignoreCb.checked = false;
+  updateDamagePreview();
+  const modal = document.getElementById('damage-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  if (input) input.focus();
+}
+
+function closeDamageModal() {
+  const modal = document.getElementById('damage-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function computeIncomingDamageBreakdown() {
+  const stats = getDerivedStats();
+  const raw = Math.max(0, parseInt(document.getElementById('damage-raw-input')?.value, 10) || 0);
+  const ignorePP = !!document.getElementById('damage-ignore-pp')?.checked;
+  const hypoBonus = (state.conditions.includes('hipotermia') && !stats.hasColdGear) ? 1 : 0;
+  const effectiveRaw = raw + hypoBonus;
+
+  let rem = effectiveRaw;
+  let permAbs = 0;
+  let tempAbs = 0;
+
+  if (!ignorePP) {
+    permAbs = Math.min(rem, stats.ppPerm);
+    rem -= permAbs;
+    tempAbs = Math.min(rem, stats.ppTemp);
+    rem -= tempAbs;
+  }
+
+  const pvLoss = rem;
+  const nextPv = Math.max(0, state.pvCurrent - pvLoss);
+  const excess = pvLoss > state.pvCurrent ? (pvLoss - state.pvCurrent) : 0;
+  return { raw, hypoBonus, effectiveRaw, ignorePP, permAbs, tempAbs, pvLoss, nextPv, excess };
+}
+
+function updateDamagePreview() {
+  const box = document.getElementById('damage-preview-box');
+  if (!box) return;
+  const b = computeIncomingDamageBreakdown();
+  box.innerHTML = `
+    <div>Dano Bruto: <b>${b.raw}</b>${b.hypoBonus ? ` <span class="text-red-600">(+1 Hipotermia = ${b.effectiveRaw})</span>` : ''}</div>
+    ${b.ignorePP
+      ? `<div class="opacity-75">PP ignorado.</div>`
+      : `<div>PP Permanente absorve: <b>-${b.permAbs}</b> | PP Temp. (Colete) absorve: <b>-${b.tempAbs}</b></div>`}
+    <div class="pt-1 border-t border-current/25 text-sm">
+      Dano final nos PV: <b class="text-red-700 dark:text-red-400">-${b.pvLoss} PV</b> &rarr; PV restante: <b>${b.nextPv}</b>
+    </div>
+    ${b.nextPv === 0 && b.pvLoss > 0 ? `<div class="text-red-700 dark:text-red-400 font-black">☠ CAIRÁ A 0 PV! DT de Morte: ${12 + b.excess} (Excedente: ${b.excess})</div>` : ''}
+  `;
+}
+
+function applyIncomingDamage() {
+  const b = computeIncomingDamageBreakdown();
+  if (b.tempAbs > 0) {
+    let toDeduct = b.tempAbs;
+    (state.inventory || []).forEach(item => {
+      if (toDeduct > 0 && item.equipped && item.ppTempCurrent > 0) {
+        const take = Math.min(toDeduct, item.ppTempCurrent);
+        item.ppTempCurrent -= take;
+        toDeduct -= take;
+      }
+    });
+  }
+  closeDamageModal();
+  if (b.pvLoss > 0) {
+    adjustResource('pvCurrent', -b.pvLoss);
+    showToast(`💥 Dano aplicado: -${b.pvLoss} PV (${b.permAbs + b.tempAbs} absorvido por PP).`);
+  } else {
+    saveAndRender();
+    showToast(`🛡 Golpe totalmente absorvido pelos Pontos de Proteção (${b.permAbs}P / ${b.tempAbs}T)!`);
+  }
+}
+
+function setupModalShortcuts() {
+  const modalClosers = [
+    ['wizard-modal', closeCreationWizard],
+    ['damage-modal', closeDamageModal],
+    ['roller-modal', closeRollerModal],
+    ['ability-picker-modal', closeAbilityPickerModal],
+    ['catalog-modal', closeCatalogModal],
+    ['custom-item-modal', closeCustomItemModal],
+    ['alert-rest-modal', closeAlertRestModal],
+    ['rules-modal', closeRulesModal],
+    ['confirm-delete-modal', closeConfirmDelete]
+  ];
+
+  modalClosers.forEach(([id, fn]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('click', (e) => {
+      if (e.target === el) fn();
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const [id, fn] of modalClosers) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains('hidden')) {
+        fn();
+        break;
+      }
+    }
+  });
+}
+
+// =============================================================================
+// 11C. GUIA PASSO A PASSO DE CRIAÇÃO DE SOBREVIVENTE (5 FASES DO LIVRO)
+// =============================================================================
+function openCreationWizard(isNew = true) {
+  const draft = isNew
+    ? createBlankSurvivor('')
+    : hydrateSurvivor(JSON.parse(JSON.stringify(state)));
+  wizardState = { open: true, isNew, step: 1, archSearch: '', draft };
+  const modal = document.getElementById('wizard-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  renderWizard();
+}
+
+function closeCreationWizard() {
+  wizardState.open = false;
+  const modal = document.getElementById('wizard-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function wizardGoToStep(stepNum) {
+  wizardState.step = Math.max(1, Math.min(5, stepNum));
+  renderWizard();
+}
+
+function wizardPrevStep() {
+  if (wizardState.step > 1) {
+    wizardState.step--;
+    renderWizard();
+  }
+}
+
+function wizardNextStep() {
+  if (wizardState.step < 5) {
+    wizardState.step++;
+    renderWizard();
+  }
+}
+
+function wizardUpdateDraftField(field, value) {
+  if (!wizardState.draft) return;
+  wizardState.draft[field] = value;
+  updateWizardLivePreview();
+}
+
+function wizardSelectTipo(tipoId) {
+  const d = wizardState.draft;
+  if (d.tipo !== tipoId) {
+    d.tipo = tipoId;
+    d.tipoSkillChoices = { d6: [], d8: [], d10: [] };
+  }
+  renderWizard();
+}
+
+function wizardSelectEstilo(estiloId) {
+  wizardState.draft.estilo = estiloId;
+  renderWizard();
+}
+
+function wizardSelectArquetipo(archId) {
+  const d = wizardState.draft;
+  if (d.arquetipo !== archId) {
+    d.arquetipo = archId;
+    d.archAbilities.lv1 = '';
+    // Remove archetype skills from tipo choices if overlapping
+    const arch = ARQUETIPOS[archId];
+    if (arch) {
+      const archSkillIds = Object.keys(arch.skills);
+      ['d6', 'd8', 'd10'].forEach(t => {
+        d.tipoSkillChoices[t] = d.tipoSkillChoices[t].filter(id => !archSkillIds.includes(id));
+      });
+    }
+  }
+  renderWizard();
+}
+
+function wizardSelectArchAbility(abId) {
+  wizardState.draft.archAbilities.lv1 = abId;
+  renderWizard();
+}
+
+function wizardSetD6Attr(attrKey) {
+  const d = wizardState.draft;
+  ['corpo', 'intelecto', 'alma'].forEach(k => {
+    d.baseAttributes[k] = k === attrKey ? 'd6' : 'd8';
+  });
+  renderWizard();
+}
+
+function wizardToggleSkill(skillId, tier) {
+  const d = wizardState.draft;
+  const tipoObj = TIPOS[d.tipo];
+  if (!tipoObj) return;
+  const exists = d.tipoSkillChoices[tier].includes(skillId);
+  if (exists) {
+    d.tipoSkillChoices[tier] = d.tipoSkillChoices[tier].filter(x => x !== skillId);
+  } else {
+    ['d6', 'd8', 'd10'].forEach(t => {
+      d.tipoSkillChoices[t] = d.tipoSkillChoices[t].filter(x => x !== skillId);
+    });
+    if (d.tipoSkillChoices[tier].length >= tipoObj.skillGrants[tier]) {
+      showToast(`Você já alocou todas as ${tipoObj.skillGrants[tier]} perícias ${tier} do Tipo ${tipoObj.name}.`);
+      return;
+    }
+    d.tipoSkillChoices[tier].push(skillId);
+  }
+  renderWizard();
+}
+
+function wizardFilterArch(val) {
+  wizardState.archSearch = val;
+  renderWizard();
+  const inp = document.getElementById('wizard-arch-search');
+  if (inp) {
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+  }
+}
+
+function updateWizardLivePreview() {
+  const el = document.getElementById('wizard-live-preview');
+  if (!el || !wizardState.draft) return;
+  const d = wizardState.draft;
+  const stats = getDerivedStats(d);
+  el.textContent = `${d.name || 'Sem Nome'} • CORPO ${stats.attrs.corpo} | INT ${stats.attrs.intelecto} | ALMA ${stats.attrs.alma} • PV ${stats.pvMax} | PC ${stats.pcMax}`;
+}
+
+function renderWizard() {
+  const d = wizardState.draft;
+  const step = wizardState.step;
+  const stepsMeta = [
+    { n: 1, label: '1. Conceito', done: !!d.name.trim() },
+    { n: 2, label: '2. Tipo', done: !!d.tipo },
+    { n: 3, label: '3. Estilo', done: !!d.estilo },
+    { n: 4, label: '4. Arquétipo', done: !!d.arquetipo && !!d.archAbilities.lv1 },
+    { n: 5, label: '5. Atributos & Perícias', done: false }
+  ];
+
+  document.getElementById('wizard-stepper').innerHTML = stepsMeta.map(s => `
+    <button onclick="wizardGoToStep(${s.n})" class="wizard-step-pill rounded-sm ${step === s.n ? 'active' : s.done ? 'done' : ''}">
+      ${s.done && step !== s.n ? '✓ ' : ''}${s.label}
+    </button>
+  `).join('');
+
+  document.getElementById('wizard-prev-btn').disabled = step === 1;
+  document.getElementById('wizard-next-btn').classList.toggle('hidden', step === 5);
+  document.getElementById('wizard-finish-btn').classList.toggle('hidden', step !== 5);
+  updateWizardLivePreview();
+
+  const body = document.getElementById('wizard-body');
+
+  if (step === 1) {
+    body.innerHTML = `
+      <div class="space-y-3">
+        <div>
+          <h4 class="font-mono text-sm font-black uppercase">Fase 1 — Imaginando um Conceito</h4>
+          <p class="text-xs opacity-80 mt-0.5">Pense em quem seu sobrevivente era antes do colapso, o que fazia, como age sob estresse e como lida com os outros. Poucas linhas já bastam!</p>
+        </div>
+        <div class="dossier-box p-3.5 rounded-sm space-y-3">
+          <div>
+            <label class="block font-mono text-[10px] font-bold uppercase mb-1">Nome do Sobrevivente</label>
+            <input type="text" value="${escapeHTML(d.name)}" oninput="wizardUpdateDraftField('name', this.value)" placeholder="Ex: Ricardo Gomes, Clara Mendes..." class="dossier-input w-full px-3 py-2 text-sm font-bold rounded-sm" />
+          </div>
+          <div>
+            <label class="block font-mono text-[10px] font-bold uppercase mb-1">Conceito &amp; Histórico</label>
+            <textarea rows="3" oninput="wizardUpdateDraftField('concept', this.value)" placeholder="Quem era antes do Declínio? Qual sua motivação para continuar vivo?" class="dossier-input w-full px-3 py-2 text-xs rounded-sm">${escapeHTML(d.concept)}</textarea>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (step === 2) {
+    body.innerHTML = `
+      <div class="space-y-3">
+        <div>
+          <h4 class="font-mono text-sm font-black uppercase">Fase 2 — Escolhendo o Tipo</h4>
+          <p class="text-xs opacity-80 mt-0.5">Define a característica marcante do personagem, aumento de passo em 1 Atributo, PV/PC iniciais, perícias iniciais e sua habilidade de Tipo.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          ${Object.values(TIPOS).map(t => `
+            <div onclick="wizardSelectTipo('${t.id}')" class="wizard-choice-card p-3.5 rounded-sm ${d.tipo === t.id ? 'selected' : ''}">
+              <div class="flex items-center justify-between mb-1.5">
+                <h5 class="font-mono text-base font-black uppercase">${t.name}</h5>
+                <span class="font-mono text-[10px] font-black px-1.5 py-0.5 border border-current">+1 ${t.attrBonus.toUpperCase()}</span>
+              </div>
+              <div class="font-mono text-[11px] space-y-1 mb-2 pb-2 border-b border-current/25">
+                <div><b>PV:</b> CORPO + ${t.pvBase} (+${t.pvStep} Nv 4/8/12)</div>
+                <div><b>PC:</b> ALMA + ${t.pcBase} (+${t.pcStep} Nv 4/8/12)</div>
+                <div><b>Perícias:</b> ${formatSkillGrantText(t.skillGrants)}</div>
+              </div>
+              <p class="text-[11px] leading-snug"><b>${t.abilityName}:</b> ${t.abilityDesc}</p>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  } else if (step === 3) {
+    body.innerHTML = `
+      <div class="space-y-3">
+        <div>
+          <h4 class="font-mono text-sm font-black uppercase">Fase 3 — Escolhendo o Estilo</h4>
+          <p class="text-xs opacity-80 mt-0.5">Define como seu sobrevivente age sob tensão, sua ordem natural na Iniciativa e habilidades de Nível 1 e Nível 6.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          ${Object.values(ESTILOS).map(e => `
+            <div onclick="wizardSelectEstilo('${e.id}')" class="wizard-choice-card p-3.5 rounded-sm ${d.estilo === e.id ? 'selected' : ''}">
+              <h5 class="font-mono text-base font-black uppercase mb-1">${e.name}</h5>
+              <p class="font-mono text-[10px] opacity-80 mb-2 pb-2 border-b border-current/25">${e.initiative}</p>
+              <div class="text-[11px] space-y-1.5">
+                <p><b>Nv 1 — ${e.lv1.name} (${e.lv1.cost}):</b> ${e.lv1.desc}</p>
+                <p class="opacity-80"><b>Nv 6 — ${e.lv6.name} (${e.lv6.cost}):</b> ${e.lv6.desc}</p>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  } else if (step === 4) {
+    const q = (wizardState.archSearch || '').trim().toLowerCase();
+    const list = Object.values(ARQUETIPOS)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter(a => !q || a.name.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q));
+    const selectedArch = ARQUETIPOS[d.arquetipo];
+
+    body.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h4 class="font-mono text-sm font-black uppercase">Fase 4 — Arquétipo &amp; Habilidade Inicial (20 opções)</h4>
+            <p class="text-xs opacity-80">Escolha quem você era antes do colapso (concede 2 perícias: d8 e d6) e selecione 1 das 4 habilidades.</p>
+          </div>
+          <input type="text" id="wizard-arch-search" value="${escapeHTML(wizardState.archSearch)}" oninput="wizardFilterArch(this.value)" placeholder="Filtrar arquétipo..." class="dossier-input px-2.5 py-1.5 text-xs rounded-sm sm:w-52" />
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
+          ${list.map(a => {
+            const skText = Object.entries(a.skills).map(([k, die]) => `${SKILLS_DATA.find(s => s.id === k)?.name || k} (${die})`).join(', ');
+            return `
+              <div onclick="wizardSelectArquetipo('${a.id}')" class="wizard-choice-card p-2 rounded-sm ${d.arquetipo === a.id ? 'selected' : ''}">
+                <div class="font-mono text-xs font-black uppercase truncate">${a.name}</div>
+                <div class="text-[10px] opacity-75 leading-tight mt-0.5">${skText}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        ${selectedArch ? `
+          <div class="dossier-box p-3 rounded-sm space-y-2">
+            <div class="flex items-center justify-between">
+              <h5 class="font-mono text-xs font-black uppercase">Habilidades de ${selectedArch.name} — Escolha 1 para o Nível 1:</h5>
+              <span class="font-mono text-[10px] font-bold ${d.archAbilities.lv1 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}">${d.archAbilities.lv1 ? '✓ Selecionada' : 'Pendente'}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              ${selectedArch.abilities.map(ab => `
+                <div onclick="wizardSelectArchAbility('${ab.id}')" class="wizard-choice-card p-2.5 rounded-sm ${d.archAbilities.lv1 === ab.id ? 'selected' : ''}">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="font-mono text-xs font-black uppercase">${ab.name}</span>
+                    <span class="font-mono text-[10px] opacity-75">${ab.cost || ''}</span>
+                  </div>
+                  <p class="text-[11px] opacity-85 mt-1 leading-snug">${ab.desc}</p>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : `<p class="text-xs italic opacity-70 text-center py-2">Selecione um Arquétipo acima para escolher sua Habilidade inicial.</p>`}
+      </div>
+    `;
+  } else if (step === 5) {
+    const stats = getDerivedStats(d);
+    const tipoObj = TIPOS[d.tipo];
+    const archObj = ARQUETIPOS[d.arquetipo];
+    const d6Key = ['corpo', 'intelecto', 'alma'].find(k => d.baseAttributes[k] === 'd6') || 'intelecto';
+
+    const grants = tipoObj ? tipoObj.skillGrants : { d6: 0, d8: 0, d10: 0 };
+    const tiers = ['d10', 'd8', 'd6'].filter(t => grants[t] > 0);
+    const budgetSummary = tipoObj
+      ? tiers.map(t => `${t}: <b>${d.tipoSkillChoices[t].length}/${grants[t]}</b>`).join(' | ')
+      : 'Selecione um Tipo na Fase 2 para distribuir perícias.';
+
+    body.innerHTML = `
+      <div class="space-y-4">
+        <div class="dossier-box p-3 rounded-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <div>
+              <h4 class="font-mono text-xs font-black uppercase">5A. Distribuição de Atributos (d8, d8, d6)</h4>
+              <p class="text-[11px] opacity-80">Escolha qual atributo começa em <b>d6</b> (os outros dois recebem <b>d8</b>). O bônus do Tipo já é somado automaticamente!</p>
+            </div>
+            <div class="font-mono text-xs font-black px-2.5 py-1 border border-current rounded-sm">
+              PV Máx: ${stats.pvMax} | PC Máx: ${stats.pcMax}
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            ${['corpo', 'intelecto', 'alma'].map(k => `
+              <button onclick="wizardSetD6Attr('${k}')" class="wizard-choice-card p-2.5 rounded-sm text-center ${d6Key === k ? 'selected' : ''}">
+                <span class="block font-mono text-[10px] font-bold uppercase opacity-75">${k}</span>
+                <span class="block font-mono text-xl font-black">${stats.attrs[k]}</span>
+                <span class="block font-mono text-[9px] opacity-75">Base: ${d.baseAttributes[k]}${tipoObj && tipoObj.attrBonus === k ? ' (+1 Tipo)' : ''}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="dossier-box p-3 rounded-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <div>
+              <h4 class="font-mono text-xs font-black uppercase">5B. Perícias Iniciais do Tipo</h4>
+              <p class="text-[11px] opacity-80">Restantes: ${budgetSummary}</p>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 max-h-60 overflow-y-auto p-1">
+            ${SKILLS_DATA.map(sk => {
+              const archDie = archObj && archObj.skills[sk.id];
+              return `
+                <div class="dossier-card px-2 py-1.5 rounded-sm flex items-center justify-between gap-1">
+                  <div class="min-w-0">
+                    <span class="text-[11px] font-bold truncate block">${sk.name}</span>
+                    ${archDie ? `<span class="font-mono text-[9px] font-black text-emerald-700 dark:text-emerald-400">ARQ: ${archDie}</span>` : ''}
+                  </div>
+                  <div class="flex gap-1 shrink-0">
+                    ${archDie ? `<span class="font-mono text-[10px] font-black px-1.5 border border-current">${archDie}</span>` : tiers.map(t => {
+                      const active = d.tipoSkillChoices[t].includes(sk.id);
+                      return `<button onclick="wizardToggleSkill('${sk.id}', '${t}')" class="px-1.5 h-5 font-mono text-[9px] border border-current rounded-sm ${active ? 'bg-black text-white dark:bg-white dark:text-black font-black' : 'opacity-45 hover:opacity-100'}">${t}</button>`;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+function finishCreationWizard() {
+  const d = hydrateSurvivor(wizardState.draft);
+  const stats = getDerivedStats(d);
+  if (wizardState.isNew) {
+    d.pvCurrent = stats.pvMax;
+    d.pcCurrent = stats.pcMax;
+    library.unshift(d);
+    activeCharId = d.id;
+    state = d;
+    saveLibrary();
+    if (currentUser && cloudAPI) cloudAPI.saveSurvivorImmediate(currentUser.uid, d);
+    closeCreationWizard();
+    currentView = 'sheet';
+    switchPage(1);
+    renderView();
+    showToast(`Sobrevivente "${d.name || 'Sem Nome'}" criado com sucesso!`);
+  } else {
+    state = d;
+    state.pvCurrent = Math.min(state.pvCurrent, stats.pvMax);
+    state.pcCurrent = Math.min(state.pcCurrent, stats.pcMax);
+    closeCreationWizard();
+    saveAndRender();
+    showToast('Ficha atualizada pelo Guia de Criação!');
+  }
 }
 
 // =============================================================================
@@ -3199,7 +3775,6 @@ Object.assign(window, {
   rollDodge,
   setFearDie,
   rollTempStress,
-  clearTempStress,
   rollPermStress,
   spendPC,
   addStress,
@@ -3263,7 +3838,31 @@ Object.assign(window, {
   resetLockpick,
   startHacking,
   submitHackGuess,
-  resetHacking
+  resetHacking,
+  toggleTempStressPicker,
+  addManualTempStress,
+  removeTempStressEffect,
+  renderSkills,
+  toggleTrainedOnlySkills,
+  startNewCombatRound,
+  openDamageModal,
+  closeDamageModal,
+  updateDamagePreview,
+  applyIncomingDamage,
+  openCreationWizard,
+  closeCreationWizard,
+  wizardGoToStep,
+  wizardPrevStep,
+  wizardNextStep,
+  wizardUpdateDraftField,
+  wizardSelectTipo,
+  wizardSelectEstilo,
+  wizardSelectArquetipo,
+  wizardSelectArchAbility,
+  wizardSetD6Attr,
+  wizardToggleSkill,
+  wizardFilterArch,
+  finishCreationWizard
 });
 
 document.addEventListener('DOMContentLoaded', init);
