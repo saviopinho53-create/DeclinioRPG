@@ -1732,15 +1732,17 @@ function renderInventory(slotsInfo) {
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5 shrink-0 no-print">
-          ${isWeapon && !item.broken ? `<button onclick="attackWithWeapon(${idx})" class="btn-danger px-2.5 py-1 text-[10px] rounded-sm">⚔ Atacar</button>` : ''}
+          ${isWeapon && !item.broken ? `<button onclick="attackWithWeapon(${idx})" class="btn-roll px-2.5 py-1 text-[10px] rounded-sm">⚔ Atacar</button>` : ''}
           ${item.cap ? `
-            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 border border-current">${item.currentAmmo ?? item.cap}/${item.cap}</span>
-            <button onclick="fireWeapon(${idx}, 1)" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Disparar 1">-1</button>
-            ${item.hasBurst ? `<button onclick="fireWeapon(${idx}, 4)" class="btn-tactical px-2 py-1 text-[10px] rounded-sm" title="Rajada (4 munições -> RA)">Rajada</button>` : ''}
-            <button onclick="reloadWeapon(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">↻ Recarregar</button>
+            <div class="btn-cluster">
+              <span class="font-mono text-[10px] font-bold px-1">${item.currentAmmo ?? item.cap}/${item.cap}</span>
+              <button onclick="fireWeapon(${idx}, 1)" class="btn-step px-1.5 py-0.5 text-[10px]" title="Disparar 1">-1</button>
+              ${item.hasBurst ? `<button onclick="fireWeapon(${idx}, 4)" class="btn-step px-1.5 py-0.5 text-[10px]" title="Rajada (4 munições -> RA)">Rajada</button>` : ''}
+              <button onclick="reloadWeapon(${idx})" class="btn-tactical px-1.5 py-0.5 text-[10px]" title="Recarregar">↻</button>
+            </div>
           ` : ''}
           ${item.isChainsaw ? `<button onclick="useChainsawFuel(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">⛽ -1 Comb.</button>` : ''}
-          ${isArmor ? `<button onclick="toggleEquipArmor(${idx})" class="${item.equipped ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.equipped ? 'Desequipar' : 'Equipar'}</button>` : ''}
+          ${isArmor ? `<button onclick="toggleEquipArmor(${idx})" class="${item.equipped ? 'btn-toggle-on' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.equipped ? 'Desequipar' : 'Equipar'}</button>` : ''}
           ${item.ppTempMax ? `
             <button onclick="adjustVestPP(${idx}, -1)" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm">PP -1</button>
             <span class="font-mono text-[10px] font-black">${item.ppTempCurrent ?? item.ppTempMax}/${item.ppTempMax}</span>
@@ -1754,14 +1756,16 @@ function renderInventory(slotsInfo) {
           ` : ''}
           ${item.isAdrenaline ? `<button onclick="useAdrenaline(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">⚡ Aplicar</button>` : ''}
           ${(item.isFood || item.isWater || item.isConsumable) ? `<button onclick="consumeItemUnit(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm">Consumir</button>` : ''}
-          ${item.hasToggle ? `<button onclick="toggleItemSwitch(${idx})" class="${item.toggleOn ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.toggleOn ? item.toggleLabels[1] : item.toggleLabels[0]}</button>` : ''}
-          ${hasHolster && item.weightClass === 'light' ? `<button onclick="toggleHolster(${idx})" class="${item.inHolster ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">Coldre</button>` : ''}
-          ${hasSling && item.weightClass === 'heavy' ? `<button onclick="toggleSling(${idx})" class="${item.inSling ? 'btn-tactical-solid' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">Bandoleira</button>` : ''}
+          ${item.hasToggle ? `<button onclick="toggleItemSwitch(${idx})" class="${item.toggleOn ? 'btn-toggle-on' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">${item.toggleOn ? item.toggleLabels[1] : item.toggleLabels[0]}</button>` : ''}
+          ${hasHolster && item.weightClass === 'light' ? `<button onclick="toggleHolster(${idx})" class="${item.inHolster ? 'btn-toggle-on' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">Coldre</button>` : ''}
+          ${hasSling && item.weightClass === 'heavy' ? `<button onclick="toggleSling(${idx})" class="${item.inSling ? 'btn-toggle-on' : 'btn-tactical'} px-2 py-1 text-[10px] rounded-sm">Bandoleira</button>` : ''}
           ${isWeapon ? `<button onclick="toggleBroken(${idx})" class="btn-tactical px-1.5 py-1 text-[10px] rounded-sm" title="Marcar Quebrado/Consertado">🔧</button>` : ''}
-          <button onclick="changeItemQty(${idx}, -1)" class="btn-tactical w-6 py-1 text-[10px] rounded-sm">-</button>
-          <span class="font-mono text-xs font-bold w-6 text-center">${item.qty || 1}</span>
-          <button onclick="changeItemQty(${idx}, 1)" class="btn-tactical w-6 py-1 text-[10px] rounded-sm">+</button>
-          <button onclick="removeItem(${idx})" class="btn-tactical px-2 py-1 text-[10px] rounded-sm text-red-700 dark:text-red-400">✕</button>
+          <div class="btn-cluster">
+            <button onclick="changeItemQty(${idx}, -1)" class="btn-step w-5 py-0.5 text-[10px]">-</button>
+            <span class="font-mono text-[11px] font-bold w-5 text-center">${item.qty || 1}</span>
+            <button onclick="changeItemQty(${idx}, 1)" class="btn-step w-5 py-0.5 text-[10px]">+</button>
+          </div>
+          <button onclick="removeItem(${idx})" class="btn-ghost-danger px-1.5 py-1 text-[10px]" title="Remover item">✕</button>
         </div>
       </div>
     `;
@@ -5427,9 +5431,9 @@ function renderCampaignPage() {
     </div>
 
     <!-- Subtabs -->
-    <div class="flex flex-wrap gap-1.5">
+    <div class="subtab-bar flex flex-wrap gap-1">
       ${subtabs.map(st => `
-        <button onclick="setCampaignSubtab('${st.id}')" class="${activeCampaignSubtab === st.id ? 'btn-tactical-solid' : 'btn-tactical'} px-3 py-1.5 text-xs rounded-sm">${st.label}</button>
+        <button onclick="setCampaignSubtab('${st.id}')" class="subtab-btn ${activeCampaignSubtab === st.id ? 'active' : ''} px-3 py-1.5 text-xs">${st.label}</button>
       `).join('')}
     </div>
 
@@ -5788,7 +5792,7 @@ function renderCampaignSettlementHTML(isGM) {
                     `).join('')}
                   </div>
                 </div>
-                <button onclick="removeSettlementNPC(${idx})" class="text-red-700 font-mono text-xs px-1">✕</button>
+                <button onclick="removeSettlementNPC(${idx})" class="btn-ghost-danger text-xs px-1.5 py-0.5">✕</button>
               </div>
             `).join('') || '<p class="text-xs opacity-60 italic">Nenhum NPC ou facção registrada.</p>'}
           </div>
@@ -5872,7 +5876,7 @@ function renderCampaignVehicleHTML(isGM) {
                 <div class="font-mono text-[11px] mt-0.5">PV: <b>${r.pvCurrent}/${r.pvMax}</b> • PC: <b>${r.pcCurrent}/${r.pcMax}</b> • Guarda: <b>${r.guarda}</b> • Estresse: <b>${r.stress}/6</b></div>
                 ${r.conditions?.length ? `<div class="text-[10px] text-red-700 dark:text-red-400 mt-0.5">Condições: ${r.conditions.join(', ')}</div>` : ''}
               </div>
-              ${isGM ? `<button onclick="removeRosterMember('${escapeAttr(r.survivorId)}')" class="text-red-700 font-mono text-xs px-1">✕</button>` : ''}
+              ${isGM ? `<button onclick="removeRosterMember('${escapeAttr(r.survivorId)}')" class="btn-ghost-danger text-xs px-1.5 py-0.5">✕</button>` : ''}
             </div>
           `).join('') || '<p class="text-xs opacity-60 italic">Nenhum sobrevivente vinculado ainda. Clique em "↻ Atualizar Minha Ficha".</p>'}
         </div>
@@ -5908,7 +5912,7 @@ function renderCampaignRulesHTML(isGM) {
                 <p class="text-[11px] opacity-80 mt-0.5">${escapeHTML(r.desc)}</p>
               </div>
               ${isGM ? `
-                <button onclick="toggleCampaignOptionalRule('${r.id}')" class="${active ? 'btn-tactical-solid' : 'btn-tactical'} px-2.5 py-1 text-[10px] rounded-sm shrink-0">
+                <button onclick="toggleCampaignOptionalRule('${r.id}')" class="${active ? 'btn-toggle-on' : 'btn-tactical'} px-2.5 py-1 text-[10px] rounded-sm shrink-0">
                   ${active ? 'Ativa' : 'Off'}
                 </button>
               ` : `<span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current rounded-sm shrink-0">${active ? 'ATIVA' : 'OFF'}</span>`}
@@ -5965,15 +5969,15 @@ function renderCampaignGMHTML() {
                   <div class="font-mono text-xs font-black uppercase">${t.defeated ? '☠ ' : ''}${escapeHTML(t.name)}</div>
                   <div class="font-mono text-[10px] opacity-75">Guarda: ${t.guard} • PP: ${t.pp} • Desloc.: ${t.speed}</div>
                 </div>
-                <button onclick="removeThreat('${t.id}')" class="text-red-700 font-mono text-xs px-1">✕</button>
+                <button onclick="removeThreat('${t.id}')" class="btn-ghost-danger text-xs px-1.5 py-0.5">✕</button>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-mono text-xs font-black text-red-700 dark:text-red-400">PV: ${t.pvCurrent}/${t.pvMax}</span>
                 <button onclick="adjustThreatPV('${t.id}', -5)" class="btn-accent-pv px-2 py-0.5 text-[10px] rounded-sm">-5</button>
                 <button onclick="adjustThreatPV('${t.id}', -1)" class="btn-accent-pv px-2 py-0.5 text-[10px] rounded-sm">-1</button>
                 <button onclick="adjustThreatPV('${t.id}', 1)" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">+1</button>
-                <button onclick="rollThreatAction('${t.id}', 'atk')" class="btn-tactical-solid px-2 py-0.5 text-[10px] rounded-sm">⚔ Atacar</button>
-                <button onclick="rollThreatAction('${t.id}', 'perc')" class="btn-tactical px-2 py-0.5 text-[10px] rounded-sm">👁 Perc.</button>
+                <button onclick="rollThreatAction('${t.id}', 'atk')" class="btn-roll px-2 py-0.5 text-[10px] rounded-sm">⚔ Atacar</button>
+                <button onclick="rollThreatAction('${t.id}', 'perc')" class="btn-roll px-2 py-0.5 text-[10px] rounded-sm">👁 Perc.</button>
               </div>
               ${(hasRecusa && t.pvCurrent <= 0 && !t.defeated) ? `
                 <button onclick="rollThreatRecusaEmCair('${t.id}')" class="btn-danger w-full py-1.5 text-[11px] rounded-sm">
@@ -5996,7 +6000,7 @@ function renderCampaignGMHTML() {
         <h4 class="font-mono text-xs font-black uppercase border-b border-current pb-1.5">🎒 GERADOR DE SAQUE &amp; BARULHO</h4>
         <div class="flex flex-wrap gap-1.5">
           ${Object.entries(LOOT_TABLE).map(([k, v]) => `
-            <button onclick="rollCampaignLoot('${k}')" class="btn-tactical-solid px-3 py-1.5 text-[11px] rounded-sm">🎲 Saquear: ${escapeHTML(v.name)}</button>
+            <button onclick="rollCampaignLoot('${k}')" class="btn-roll px-3 py-1.5 text-[11px] rounded-sm">🎲 Saquear: ${escapeHTML(v.name)}</button>
           `).join('')}
         </div>
         ${(activeCampaign.lootLog || []).length ? `
