@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DECLÍNIO: RPG — Dossiê de Sobreviventes (ALFA 0.1)</title>
+  <title>DECLÍNIO: RPG — Dossiê de Sobreviventes (BETA 1.0)</title>
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#131518" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -42,7 +42,7 @@
         <div>
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="font-mono text-2xl sm:text-3xl font-black tracking-tight uppercase">DECLÍNIO: <span class="text-red-700 dark:text-red-500">RPG</span></h1>
-            <span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current uppercase tracking-widest">ALFA 0.1</span>
+            <span class="font-mono text-[10px] font-bold px-2 py-0.5 border border-current uppercase tracking-widest">BETA 1.0</span>
           </div>
           <p class="text-xs sm:text-sm italic opacity-75 mt-1">"Cada bala importa. Cada refeição conta. Cada ferimento pode ser o último."</p>
         </div>
@@ -90,6 +90,7 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openCampaignQuickAccess()" class="btn-tactical px-3.5 py-2 text-xs rounded-sm" title="Abrir área de Campanha, Assentamento e Ferramentas de Cena do Mestre">⚑ Campanha &amp; Mesa</button>
           <button onclick="openCreationWizard(true)" class="btn-danger px-3.5 py-2 text-xs rounded-sm">
             🧭 Guia de Criação
           </button>
@@ -183,6 +184,9 @@
         </button>
         <button id="tab-p3" onclick="switchPage(3)" class="tab-btn btn-tactical px-3.5 py-2 text-xs sm:text-sm rounded-sm">
           03 // FERRAMENTAS DE CENA
+        </button>
+        <button id="tab-p4" onclick="switchPage(4)" class="tab-btn btn-tactical px-3.5 py-2 text-xs sm:text-sm rounded-sm">
+          04 // CAMPANHA &amp; MESA
         </button>
       </div>
       <div class="font-mono text-[11px] font-bold opacity-80 flex items-center gap-2">
@@ -472,6 +476,9 @@
           <div id="conditions-effects-box" class="hidden mt-2 pt-2 border-t border-current text-xs space-y-1"></div>
         </div>
 
+        <!-- OPTIONAL RULES TRACKERS (INFECÇÃO & FERIMENTOS GRAVES) -->
+        <div id="optional-trackers-bar" class="hidden dossier-box p-3 rounded-sm mb-4 border-red-700/60"></div>
+
         <!-- SKILLS SECTION (26 PERÍCIAS) -->
         <div>
           <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-current pb-1.5 mb-2.5 gap-2">
@@ -579,7 +586,7 @@
       </section>
 
       <!-- ================================================================= -->
-      <!-- PÁGINA 03 // FERRAMENTAS DE CENA (SUBSISTEMAS ALFA 0.1)           -->
+      <!-- PÁGINA 03 // FERRAMENTAS DE CENA (SUBSISTEMAS BETA 1.0)           -->
       <!-- ================================================================= -->
       <section id="page-3" class="hidden sheet-container p-4 sm:p-6 no-print">
         <div class="flex items-end justify-between border-b-2 border-current pb-2.5 mb-4">
@@ -588,6 +595,14 @@
             <span class="font-mono text-xs font-bold px-2 py-0.5 bg-black text-white dark:bg-white dark:text-black uppercase">PÁG. 03 // SUBSISTEMAS</span>
           </div>
           <span class="font-mono text-[11px] opacity-75">Equilíbrio • Furtividade • Fechaduras • Hacking &amp; Explosivos</span>
+        </div>
+
+        <div id="p3-campaign-banner" class="hidden mb-4 p-3 dossier-box rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-amber-700">
+          <div class="text-xs">
+            <b class="font-mono uppercase text-amber-700 dark:text-amber-400">⚑ Campanha Ativa:</b>
+            <span>As Ferramentas de Cena controladas pelo Mestre (Fechaduras, Hacking, Explosivos e Furtividade da mesa) ficam na aba <b>04 // CAMPANHA &amp; MESA</b>. Abaixo está o modo solo/local.</span>
+          </div>
+          <button onclick="switchPage(4); setCampaignSubtab('scene');" class="btn-tactical-solid px-3 py-1.5 text-xs rounded-sm shrink-0">Ir para Cena da Mesa &rarr;</button>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -649,11 +664,26 @@
           </div>
         </div>
       </section>
+
+      <!-- ================================================================= -->
+      <!-- PÁGINA 04 // CAMPANHA, ASSENTAMENTO, CENA DO MESTRE & AMEAÇAS     -->
+      <!-- ================================================================= -->
+      <section id="page-4" class="hidden sheet-container p-4 sm:p-6 no-print">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between border-b-2 border-current pb-2.5 mb-4 gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="font-mono text-2xl font-black tracking-tight uppercase">CAMPANHA <span class="text-red-700 dark:text-red-500">&amp; MESA</span></h2>
+            <span class="font-mono text-xs font-bold px-2 py-0.5 bg-black text-white dark:bg-white dark:text-black uppercase">PÁG. 04 // BETA 1.0</span>
+          </div>
+          <span class="font-mono text-[11px] opacity-75">Convite • Assentamento • Cena do Mestre • Veículo • Painel do Mestre</span>
+        </div>
+
+        <div id="campaign-root" class="space-y-4"></div>
+      </section>
     </main>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MODAL: ROLADOR OFICIAL DE DADOS — DECLÍNIO ALFA 0.1                   -->
+  <!-- MODAL: ROLADOR OFICIAL DE DADOS — DECLÍNIO BETA 1.0                   -->
   <!-- ===================================================================== -->
   <div id="roller-modal" class="fixed inset-0 bg-black/75 z-50 hidden items-center justify-center p-2 sm:p-4 no-print">
     <div class="sheet-container w-full max-w-2xl max-h-[92vh] flex flex-col rounded-sm overflow-hidden">
@@ -882,7 +912,7 @@
   <div id="rules-modal" class="fixed inset-0 bg-black/70 z-40 hidden items-center justify-center p-2 sm:p-4 no-print">
     <div class="sheet-container w-full max-w-3xl max-h-[88vh] flex flex-col rounded-sm overflow-hidden">
       <div class="p-3 sm:p-4 border-b-2 border-current flex items-center justify-between">
-        <h3 class="font-mono text-base sm:text-lg font-black uppercase">📖 GUIA RÁPIDO DE REGRAS — DECLÍNIO ALFA 0.1</h3>
+        <h3 class="font-mono text-base sm:text-lg font-black uppercase">📖 GUIA RÁPIDO DE REGRAS — DECLÍNIO BETA 1.0</h3>
         <button onclick="closeRulesModal()" class="btn-tactical px-3 py-1 text-xs rounded-sm">✕ Fechar</button>
       </div>
       <div class="p-4 overflow-y-auto space-y-4 text-xs leading-relaxed">
@@ -958,7 +988,7 @@
     <div class="sheet-container w-full max-w-4xl max-h-[92vh] flex flex-col rounded-sm overflow-hidden">
       <div class="p-3 sm:p-4 border-b-2 border-current flex items-center justify-between gap-2 bg-black text-white dark:bg-zinc-900">
         <div>
-          <h3 class="font-mono text-base sm:text-lg font-black uppercase">🧭 GUIA DE CRIAÇÃO DE SOBREVIVENTE — ALFA 0.1</h3>
+          <h3 class="font-mono text-base sm:text-lg font-black uppercase">🧭 GUIA DE CRIAÇÃO DE SOBREVIVENTE — BETA 1.0</h3>
           <p class="text-[11px] opacity-80">Siga as 5 fases oficiais do livro para montar seu personagem sem esquecer nenhum bônus.</p>
         </div>
         <button onclick="closeCreationWizard()" class="btn-tactical px-3 py-1 text-xs rounded-sm">✕ Fechar</button>
