@@ -433,6 +433,9 @@ export const CATALOG_ITEMS = [
   { id: 'pa', cat: 'melee', name: 'Pá', damage: 'RB + 3', slots: 2, range: 'Corpo a Corpo', weightClass: 'heavy', props: ['Pesada', 'Contundente', 'Ferramenta'], desc: 'Pá militar dobrável ou pá de obra. Exige duas mãos.' },
   { id: 'espada', cat: 'melee', name: 'Espada', damage: 'RB + 4', slots: 2, range: 'Corpo a Corpo', weightClass: 'normal', props: ['Cortante', 'Aparar'], desc: 'Permite gastar sua Reação para aparar um golpe corpo a corpo, recebendo +1 na Guarda contra aquele ataque.' },
   { id: 'machado', cat: 'melee', name: 'Machado', damage: 'RB + 4', slots: 2, range: 'Corpo a Corpo', weightClass: 'heavy', props: ['Pesada', 'Cortante', 'Ferramenta'], desc: 'Exige duas mãos. Concede +1 em testes de Atletismo para arrombar portas e barricadas.' },
+  { id: 'pe_de_cabra', cat: 'melee', name: 'Pé de Cabra', damage: 'RB + 2', slots: 1, range: 'Corpo a Corpo', weightClass: 'normal', props: ['Contundente', 'Ferramenta', '+1 Atletismo (Arrombar)'], desc: 'Concede +1 em testes de Atletismo para arrombar portas, caixas e fechaduras.' },
+  { id: 'taco_pregos', cat: 'melee', name: 'Taco com Pregos', damage: 'RB + 3', slots: 2, range: 'Corpo a Corpo', weightClass: 'heavy', props: ['Pesada', 'Contundente/Perfurante', 'Improvisada'], desc: 'Taco de madeira cravejado com pregos ou parafusos. Exige duas mãos.' },
+  { id: 'marreta', cat: 'melee', name: 'Marreta', damage: 'RB + 4', slots: 2, range: 'Corpo a Corpo', weightClass: 'heavy', props: ['Pesada', 'Contundente', 'Ferramenta', 'Ignora 1 PP rígido'], desc: 'Exige duas mãos. Concede +2 em Atletismo para destruir barricadas e ignora 1 PP de proteções rígidas.' },
   { id: 'serra_eletrica', cat: 'melee', name: 'Serra Elétrica', damage: 'RB + 6', slots: 3, range: 'Corpo a Corpo', weightClass: 'heavy', isChainsaw: true, props: ['Pesada', 'Cortante', 'Barulhenta', 'Combustível', 'Defeito'], desc: 'Consome 1 unidade de combustível por cena de combate. Rugido atrai ameaças num raio de centenas de metros.' },
 
   // ARMAS À DISTÂNCIA
@@ -447,12 +450,17 @@ export const CATALOG_ITEMS = [
   { id: 'espingarda', cat: 'ranged', name: 'Espingarda', damage: 'RB + 5', slots: 2, range: 'Curto (9m)', cap: 6, ammoType: 'municao_pesada', weightClass: 'heavy', props: ['Pesada', 'Munição Pesada', 'Queima-Roupa (+1 dano <= 3m)', 'Defeito'], desc: 'Escopeta calibre 12. Causa +1 de dano adicional se o alvo estiver a até 3m (2 quadrados).' },
   { id: 'fuzil', cat: 'ranged', name: 'Fuzil', damage: 'RB + 5', slots: 3, range: 'Médio (24m)', cap: 20, ammoType: 'municao_pesada', weightClass: 'heavy', props: ['Pesada', 'Munição Pesada', 'Defeito'], desc: 'Rifle militar de assalto de alto calibre.' },
   { id: 'rifle_precisao', cat: 'ranged', name: 'Rifle de Precisão', damage: 'RB + 6', slots: 3, range: 'Longo (60m)', cap: 5, ammoType: 'municao_pesada', weightClass: 'heavy', props: ['Pesada', 'Munição Pesada', 'Mira Telescópica', 'Defeito'], desc: 'Armado com luneta óptica para abates a longa distância.' },
+  { id: 'sinalizador', cat: 'ranged', name: 'Sinalizador', damage: 'RB + 2 (Fogo)', slots: 1, range: 'Médio (24m)', cap: 1, ammoType: 'sinalizador', weightClass: 'light', props: ['Leve', 'Incendiária', 'Barulhenta'], desc: 'Ilumina áreas escuras, pode incendiar combustível/objetos inflamáveis, mas atrai ameaças.' },
+  { id: 'escopeta_serrada', cat: 'ranged', name: 'Escopeta Serrada', damage: 'RB + 5', slots: 1, range: 'Curto (9m)', cap: 2, ammoType: 'municao_pesada', weightClass: 'light', props: ['Leve', 'Munição Pesada', 'Queima-Roupa (+2 dano <= 3m)', 'Defeito'], desc: 'Versão compacta (1 slot). Causa +2 de dano a até 3m (2 quad.), mas comporta apenas 2 cartuchos.' },
+  { id: 'carabina_caca', cat: 'ranged', name: 'Carabina de Caça', damage: 'RB + 4', slots: 2, range: 'Médio (24m)', cap: 6, ammoType: 'municao_pesada', weightClass: 'heavy', props: ['Pesada', 'Munição Pesada', 'Defeito'], desc: 'Rifle leve civil comum em zonas rurais; bom equilíbrio entre alcance, precisão e peso.' },
 
   // EXPLOSIVOS
   { id: 'molotov', cat: 'explosives', name: 'Coquetel Molotov', damage: '1d6 fogo/rodada', slots: 1, range: 'Curto (9m)', stackable: false, isExplosive: true, props: ['Arremesso', 'Área (3m / 2 quad.)'], desc: 'Queima uma área de 3m por 3 rodadas, causando 1d6 de dano de fogo/rodada.' },
   { id: 'granada', cat: 'explosives', name: 'Granada de Fragmentação', damage: '2d6 + 4', slots: 1, range: 'Curto (9m)', stackable: false, isExplosive: true, props: ['Arremesso', 'Área (4,5m / 3 quad.)'], desc: 'Estilhaços em raio de 4,5m (CORPO + Reflexos DT 12 reduz dano pela metade).' },
   { id: 'mina_proximidade', cat: 'explosives', name: 'Mina de Proximidade', damage: '2d6 + 4', slots: 1, range: 'Instalação', stackable: false, isExplosive: true, props: ['Armadilha', 'Área (3m / 2 quad.)'], desc: 'Exige armar com Explosivos. Detona automaticamente quando alguém entra no espaço.' },
   { id: 'explosivo_remoto', cat: 'explosives', name: 'Explosivo Remoto', damage: '3d6 + 6', slots: 2, range: 'Instalação', stackable: false, isExplosive: true, props: ['Detonação Remota', 'Área (6m / 4 quad.)', 'Demolição'], desc: 'Carga plástica/dinamite com detonador. Derruba paredes, portões reforçados e veículos.' },
+  { id: 'bomba_fumaca', cat: 'explosives', name: 'Bomba de Fumaça', damage: '0', slots: 1, range: 'Curto (9m)', stackable: false, isExplosive: true, props: ['Arremesso', 'Área (4,5m / 3 quad.)', 'Cobertura/Fumaça'], desc: 'Libera fumaça densa por 3 rodadas (-1 passo em disparos na nuvem; Bombeiros ignoram).' },
+  { id: 'frasco_acido', cat: 'explosives', name: 'Frasco de Ácido', damage: '1d6 + 2', slots: 1, range: 'Curto (9m)', stackable: false, isExplosive: true, props: ['Arremesso', 'Corrosiva (-2 PP Temp)', '1d4 contínuo'], desc: 'Reduz em -2 PP temporários da proteção/escudo e causa 1d4 adicional no próximo turno se não lavado.' },
 
   // PROTEÇÕES
   { id: 'protecao_leve', cat: 'armor', name: 'Proteção Leve', slots: 1, guardaBonus: 2, ppPerm: 0, props: ['+2 Guarda', 'Leve', 'Flexível'], desc: 'Jaquetas de couro grosso ou roupas de motociclista. Não atrapalha movimentos.' },
@@ -461,6 +469,9 @@ export const CATALOG_ITEMS = [
   { id: 'capacete', cat: 'armor', name: 'Capacete', slots: 1, guardaBonus: 1, ppPerm: 1, props: ['+1 Guarda', '1 PP Permanente'], desc: 'Capacete tático, militar ou de motociclista reforçado.' },
   { id: 'escudo', cat: 'armor', name: 'Escudo', slots: 2, guardaBonus: 1, ppPerm: 0, props: ['+1 Guarda', 'Ocupa 1 Mão', 'Cobertura Móvel'], desc: 'Permite usar Reação para dar cobertura parcial (+2 Guarda à distância) a um aliado adjacente.' },
   { id: 'roupa_frio', cat: 'armor', name: 'Roupa de Frio', slots: 2, guardaBonus: 0, ppPerm: 0, props: ['Isolamento Térmico'], desc: 'Impede completamente penalidades por Frio Extremo e Hipotermia. Pode ser usado com Proteções Leves.' },
+  { id: 'traje_anti_mordida', cat: 'armor', name: 'Traje Improvisado Anti-Mordida', slots: 1, guardaBonus: 1, ppTempMax: 1, props: ['+1 Guarda', '1 PP Temporário', 'Leve', 'Improvisada'], desc: 'Fita adesiva, revistas e placas plásticas nos antebraços e ombros. Absorve 1 ponto antes de rasgar.' },
+  { id: 'mascara_gas', cat: 'armor', name: 'Máscara de Gás / Respirador', slots: 1, guardaBonus: 0, ppPerm: 0, props: ['Filtro Respiratório', 'Imune a Fumaça/Esporos'], desc: 'Protege vias aéreas contra fumaça densa, gases químicos e esporos tóxicos.' },
+  { id: 'traje_quimico', cat: 'armor', name: 'Traje de Vedação Química', slots: 2, guardaBonus: 0, ppPerm: 0, armorPenalty: true, props: ['Vedação Completa', 'Imune a Radiação/Ácidos', '-1 passo Reflexos/Furtividade'], desc: 'Macacão selado contra radiação, ácidos e toxinas de contato; impõe -1 passo em Reflexos e Furtividade.' },
 
   // SUPRIMENTOS & ACESSÓRIOS
   { id: 'kit_primeiros_socorros', cat: 'supplies', name: 'Kit de Primeiros Socorros', slots: 2, maxUses: 3, isMedkit: true, props: ['3 Usos', 'Medicina DT 7 -> 1d4 PV'], desc: 'Gastando Ação Principal (Preparação) e Medicina DT 7, restaura 1d4 PV de um alvo.' },
@@ -473,6 +484,12 @@ export const CATALOG_ITEMS = [
   { id: 'radio_comunicador', cat: 'supplies', name: 'Rádio Comunicador / Walkie-Talkie', slots: 1, hasToggle: true, toggleLabels: ['Desligado', 'Ligado (3km)'], props: ['1 Slot', 'Alcance 3km'], desc: 'Comunicação à distância de até 3 km em terreno aberto (consome pilhas).' },
   { id: 'gazua', cat: 'supplies', name: 'Ferramentas de Arrombamento / Gazua', slots: 1, props: ['1 Slot', 'Destrancar sem penalidade'], desc: 'Necessário para destrancar fechaduras com a perícia Crime sem sofrer penalidades.' },
   { id: 'caixa_ferramentas', cat: 'supplies', name: 'Caixa de Ferramentas Básica', slots: 2, isToolbox: true, props: ['2 Slots', 'Reparos Mecânica/Engenharia'], desc: 'Necessária para realizar reparos e consertar itens com a condição Quebrado.' },
+  { id: 'supressor', cat: 'supplies', name: 'Supressor / Silenciador', slots: 1, maxUses: 6, props: ['1 Slot', 'Abafa Disparos (1d6 usos se improvisado)'], desc: 'Acoplado a pistola, submetralhadora ou fuzil para evitar rolagens de barulho em expedições.' },
+  { id: 'galao_combustivel_cargas', cat: 'supplies', name: 'Galão de Combustível (2 Cargas)', slots: 2, maxUses: 2, props: ['2 Slots', '2 Cargas de Combustível'], desc: 'Contém 2 Cargas de Combustível para veículos ou para alimentar uma Serra Elétrica.' },
+  { id: 'corda_gancho', cat: 'supplies', name: 'Corda com Gancho (15m)', slots: 1, props: ['1 Slot', '+1 Dado Equilíbrio / +2 Atletismo (Escalar)'], desc: '15m de corda resistente com gancho metálico. Concede +1 Dado de Equilíbrio ou +2 ao escalar.' },
+  { id: 'kit_acampamento', cat: 'supplies', name: 'Kit de Acampamento', slots: 2, props: ['2 Slots', '+1 passo em Sobrevivência'], desc: 'Lona, pederneira e cantil filtrante. Concede +1 passo em Sobrevivência para abrigo, fogo e água.' },
+  { id: 'binoculo', cat: 'supplies', name: 'Binóculo', slots: 1, props: ['1 Slot', '+2 Percepção/Investigação à distância'], desc: 'Permite observar áreas a longa distância sem se expor (+2 em Percepção e Investigação).' },
+  { id: 'kit_reparo_protecoes', cat: 'supplies', name: 'Kit de Reparo de Proteções', slots: 1, props: ['1 Slot', 'Restaura PP Temp (DT 10)'], desc: 'Agulha reforçada, fita e placas. Restaura PP temporários de coletes durante descansos (Mecânica/Engenharia DT 10).' },
   { id: 'aljava', cat: 'supplies', name: 'Aljava', slots: 1, isQuiver: true, props: ['1 Slot', 'Comporta até 50 Flechas/Virotes'], desc: 'Estojo reforçado que comporta até 50 flechas ou virotes ocupando apenas 1 slot no total.' },
   { id: 'bolsa_pedras', cat: 'supplies', name: 'Bolsa de Pedras', slots: 1, isStonePouch: true, props: ['1 Slot', 'Comporta até 50 Pedras/Esferas'], desc: 'Pochete que comporta até 50 pedras ou esferas metálicas ocupando apenas 1 slot no total.' },
   { id: 'racao_comida', cat: 'supplies', name: 'Ração de Comida', slots: 1, stackable: true, stackSize: 10, isFood: true, props: ['1 Slot / 10 un.', '1 un. = 1 dia'], desc: 'Cada unidade supre 1 dia de alimentação de um sobrevivente.' },
@@ -482,4 +499,196 @@ export const CATALOG_ITEMS = [
   { id: 'flechas_virotes', cat: 'supplies', name: 'Flechas / Virotes', slots: 1, stackable: true, stackSize: 10, ammoKey: 'flechas', props: ['1 Slot / 10 un. (50 c/ Aljava)', 'Arcos e Bestas'], desc: 'Projéteis para arcos e bestas. Ocupa 1 slot a cada 10 un. (ou até 50 un. em 1 slot se possuir Aljava).' },
   { id: 'pedras_esferas', cat: 'supplies', name: 'Pedras / Esferas Metálicas', slots: 1, stackable: true, stackSize: 10, ammoKey: 'pedras', props: ['1 Slot / 10 un. (50 c/ Bolsa)', 'Estilingue'], desc: 'Projéteis para estilingue. Ocupa 1 slot a cada 10 un. (ou até 50 un. em 1 slot se possuir Bolsa de Pedras).' },
   { id: 'combustivel', cat: 'supplies', name: 'Galão de Combustível (Unidades)', slots: 1, stackable: true, stackSize: 10, ammoKey: 'combustivel', props: ['1 Slot / 10 un.', 'Serra Elétrica / Veículos'], desc: 'Combustível necessário para operar Serra Elétrica (1 un./cena) ou veículos.' }
+];
+
+
+// =============================================================================
+// BETA 1.0: ASSENTAMENTOS, VEÍCULOS, AMEAÇAS MODULARES, REGRAS OPCIONAIS & SAQUE
+// =============================================================================
+
+export const NPC_RELATION_STAGES = [
+  { stage: 1, name: 'Hostil', desc: 'Testes sociais sofrem -1 passo; recusa ajuda e pode sabotar o grupo.' },
+  { stage: 2, name: 'Desconfiado', desc: 'Padrão de estranhos. Exige provas; DT +2 para favores.' },
+  { stage: 3, name: 'Neutro', desc: 'Pragmático; negocia se houver vantagem mútua (DT padrão).' },
+  { stage: 4, name: 'Cooperativo', desc: 'Simpático; concede informações úteis, abrigo temporário ou +1 social.' },
+  { stage: 5, name: 'Leal', desc: 'Pode realizar ação Ajudar, compartilhar recursos e resistir a intimidação.' }
+];
+
+export const SETTLEMENT_SIZES = {
+  improvisado: { name: 'Abrigo Improvisado', maxPop: 10, maxImprovements: 3, examples: 'Casa grande, galpão, escola pequena' },
+  consolidada: { name: 'Base Consolidada', maxPop: 25, maxImprovements: 6, examples: 'Fazenda, delegacia, condomínio fechado' },
+  fortificada: { name: 'Comunidade Fortificada', maxPop: 60, maxImprovements: 10, examples: 'Hospital, prisão, quarteirão murado' }
+};
+
+export const SETTLEMENT_LOCATIONS = {
+  rural: { name: 'Zona Rural / Fazenda', initSecurity: 2, supplyProd: 2, risk: 'Perímetro aberto; longe de hospitais e delegacias.' },
+  urbano: { name: 'Prédio Urbano (Escola / Condomínio)', initSecurity: 4, supplyProd: 0, risk: 'Barulho e movimento atraem hordas facilmente.' },
+  militar: { name: 'Delegacia / Base Militar / Prisão', initSecurity: 5, supplyProd: 0, risk: 'Alvo constante de facções rivais e saqueadores.' },
+  movel: { name: 'Acampamento Móvel (Comboio)', initSecurity: 3, supplyProd: 0, risk: 'Consome 2 Cargas de Combustível ao mudar de região; máx. 2 melhorias portáteis.' }
+};
+
+export const SETTLEMENT_IMPROVEMENTS = [
+  { id: 'horta', name: 'Horta / Estufa', cost: 4, skill: 'Agricultura', supplyBonus: 2, secBonus: 0, moralBonus: 0, effect: '+2 Suprimentos/ciclo (acumula com Cultivo e Colheita).' },
+  { id: 'purificador', name: 'Purificador de Água', cost: 4, skill: 'Química / Eng.', supplyBonus: 2, secBonus: 0, moralBonus: 0, effect: '+2 Suprimentos/ciclo e previne doenças hídricas.' },
+  { id: 'barricadas', name: 'Barricadas e Torres', cost: 6, skill: 'Engenharia', supplyBonus: 0, secBonus: 2, moralBonus: 0, effect: '+2 Segurança permanente e +1 passo em Percepção de vigia.' },
+  { id: 'enfermaria', name: 'Enfermaria', cost: 6, skill: 'Medicina', supplyBonus: 0, secBonus: 0, moralBonus: 0, effect: '+1 passo em Medicina no Descanso Seguro; cura Ferimentos Graves.' },
+  { id: 'oficina', name: 'Oficina / Forja', cost: 6, skill: 'Mecânica', supplyBonus: 0, secBonus: 0, moralBonus: 0, effect: 'Repara veículos/itens Quebrados e fabrica armas/munição simples.' },
+  { id: 'gerador', name: 'Gerador / Painéis Solares', cost: 8, skill: 'Tecnologia / Eng.', supplyBonus: 0, secBonus: 1, moralBonus: 1, effect: 'Energia para rádios, luzes e cercas (+1 Segurança e +1 Moral).' },
+  { id: 'area_comum', name: 'Área Comum / Capela', cost: 4, skill: 'Empatia / Perf.', supplyBonus: 0, secBonus: 0, moralBonus: 2, effect: '+2 Moral permanente; 1x/arco, +1 Vontade temporária ao sair.' },
+  { id: 'armazem', name: 'Armazém Reforçado', cost: 6, skill: 'Engenharia', supplyBonus: 0, secBonus: 0, moralBonus: 0, effect: 'Protege estoques contra roubos, incêndios e perdas por eventos.' }
+];
+
+export const SETTLEMENT_EVENTS = [
+  { roll: 1, title: 'Cerco de Horda', desc: 'Uma horda se aproxima dos muros (exige defesa ou evacuação).' },
+  { roll: 2, title: 'Saqueadores ou Facção Rival', desc: 'Humanos armados exigem tributo, tentam invadir ou propõem acordo perigoso.' },
+  { roll: 3, title: 'Surto de Doença', desc: 'Febre ou contaminação atinge o abrigo (exige Medicina ou Antídotos; sem tratamento, Moral -2).' },
+  { roll: 4, title: 'Conflito Interno ou Furto', desc: 'Briga entre moradores ou sumiço de 1d4 Suprimentos (exige Investigação ou Empatia).' },
+  { roll: 5, title: 'Clima Extremo ou Estrago', desc: 'Tempestade, calor extremo ou falha estrutural reduz Segurança em -1 até reparo.' },
+  { roll: 6, title: 'Refugiados Pedindo Abrigo', desc: '1d4 sobreviventes feridos pedem entrada (aceitar aumenta população; recusar dá Moral -1).' },
+  { roll: 7, title: 'Comerciante Itinerante', desc: 'Oportunidade de trocar Suprimentos, Materiais, munições ou informações.' },
+  { roll: 8, title: 'Sinal de Rádio', desc: 'Transmissão captada revela depósito de suprimentos, pedido de socorro ou gancho de missão.' },
+  { roll: 9, title: 'Colheita ou Achado Inesperado', desc: 'Os moradores encontram ou produzem +2 Suprimentos ou +2 Materiais extras.' },
+  { roll: 10, title: 'Semana de Paz', desc: 'Nenhum incidente grave ocorre; a comunidade respira aliviada (+1 Moral).' }
+];
+
+export const VEHICLE_MODELS = {
+  moto: { name: 'Motocicleta', pvMax: 12, pp: 0, speed: '24m (16q)', capacity: '2 pessoas (4 slots)', fuelMax: 4 },
+  carro: { name: 'Carro Popular', pvMax: 25, pp: 2, speed: '21m (14q)', capacity: '5 pessoas (20 slots)', fuelMax: 6 },
+  suv: { name: 'Caminhonete / SUV', pvMax: 35, pp: 3, speed: '18m (12q)', capacity: '5 pessoas (35 slots)', fuelMax: 6 },
+  furgao: { name: 'Furgão / Caminhão', pvMax: 50, pp: 4, speed: '15m (10q)', capacity: '2–8 pessoas (60+ slots)', fuelMax: 8 }
+};
+
+export const THREAT_CHASSIS = {
+  menor: { name: 'Menor (Nv 1–3)', pvDefault: 10, pvRange: '8–12', pp: 0, guard: 7, atkDice: ['d6', 'd6'], dmgBonus: 1, dmgFixo: 3, percDice: ['d6'], traitsMax: 1 },
+  perigosa: { name: 'Perigosa (Nv 3–6)', pvDefault: 20, pvRange: '16–24', pp: 1, guard: 9, atkDice: ['d8', 'd8'], dmgBonus: 3, dmgFixo: 5, percDice: ['d6', 'd6'], traitsMax: 2 },
+  brutal: { name: 'Brutal / Alfa (Nv 6–9)', pvDefault: 38, pvRange: '32–45', pp: 2, guard: 10, atkDice: ['d10', 'd8'], dmgBonus: 4, dmgFixo: 7, percDice: ['d8', 'd8'], traitsMax: 3 },
+  colossal: { name: 'Colossal / Chefe (Nv 9–12)', pvDefault: 70, pvRange: '60–80', pp: 3, guard: 11, atkDice: ['d12', 'd10'], dmgBonus: 5, dmgFixo: 9, percDice: ['d10', 'd10'], traitsMax: 4 }
+};
+
+export const THREAT_PROFILES = {
+  instintivo: { name: 'Instintivo (Prático)', desc: 'Age junto aos Práticos. Persegue o alvo mais próximo ou barulhento.' },
+  oportunista: { name: 'Oportunista (Pragmático)', desc: 'Escolhe quando agir na rodada; ataca alvos isolados, caídos ou em recarga.' },
+  calculista: { name: 'Calculista (Tático)', desc: 'Age junto aos Táticos; flanqueia, usa cobertura e coordena aliados.' }
+};
+
+export const THREAT_TRAITS = [
+  // Físicos e Predatórios
+  { id: 'recusa_cair', family: 'Físicos', name: 'Recusa em Cair', desc: 'Em 0 PV, continua vivo. A cada novo ataque, rola 1d6 -> até 6d6; cai se sair 6 em qualquer dado.' },
+  { id: 'agarrao_mortal', family: 'Físicos', name: 'Agarrão Mortal', desc: 'Ao acertar corpo a corpo, o alvo também fica Agarrado.' },
+  { id: 'carapaca', family: 'Físicos', name: 'Carapaça / Blindagem', desc: '+2 PP Permanentes e ignora o 1º ponto de dano de armas improvisadas/leves.' },
+  { id: 'veloz', family: 'Físicos', name: 'Veloz', desc: 'Deslocamento sobe para 12m (8q) e ignora ataques de oportunidade ao passar correndo.' },
+  { id: 'investida_brutal', family: 'Físicos', name: 'Investida Brutal', desc: 'Mover 4,5m em linha reta soma +1d4 ao dano e derruba o alvo (Caído).' },
+  { id: 'emboscador', family: 'Físicos', name: 'Emboscador', desc: 'Começa oculto; 1º ataque contra alvo Desprevenido usa RA no dano.' },
+  { id: 'regeneracao', family: 'Físicos', name: 'Regeneração', desc: 'Recupera 2 PV no início da rodada (anulada por fogo ou explosivo).' },
+  // Biológicos
+  { id: 'mordida_infecciosa', family: 'Biológicos', name: 'Mordida Infecciosa', desc: 'Dano real aos PV exige CORPO + Resiliência DT 10 ou contrai infecção (+1 Estresse e Exausto).' },
+  { id: 'cuspe_corrosivo', family: 'Biológicos', name: 'Cuspe Corrosivo', desc: 'Ataque Curto que reduz -1 PP temporário ou integridade de escudo.' },
+  { id: 'instavel_inchado', family: 'Biológicos', name: 'Instável / Inchado', desc: 'Ao chegar a 0 PV, explode em 3m (2d6 dano; Reflexos DT 10 metade) + 1 Estresse.' },
+  { id: 'grito_atrator', family: 'Biológicos', name: 'Grito Atrator', desc: 'Impõe 1 Estresse em 9m (Resiliência DT 10) e atrai 1d4 ameaças Menores.' },
+  { id: 'esporos', family: 'Biológicos', name: 'Esporos / Nuvem Tóxica', desc: 'Adjacentes fazem CORPO + Resiliência DT 10 ou ficam Asfixiados.' },
+  // Animais e Feras
+  { id: 'peconha', family: 'Animais', name: 'Peçonha / Veneno', desc: 'Dano real exige CORPO + Resiliência DT 10 ou sofre 1d4/turno até Antídoto ou Medicina DT 10.' },
+  { id: 'matilha', family: 'Animais', name: 'Instinto de Matilha', desc: '+1 em acerto e dano por cada outro animal aliado adjacente ao mesmo alvo (máx. +3).' },
+  { id: 'faro_agucado', family: 'Animais', name: 'Faro Aguçado', desc: 'Ignora escuridão; rola +1 dado de Percepção do Chassi em Cenas de Furtividade.' },
+  { id: 'bote_feral', family: 'Animais', name: 'Bote Feral', desc: 'Mover 3m+ antes de atacar derruba (Caído) e pode manter Agarrado.' },
+  { id: 'fera_territorial', family: 'Animais', name: 'Fera Territorial', desc: 'Pode ser acalmada com Lidar com Animais ou fogo se ilesa; foge abaixo de 30% PV.' },
+  // Elementais
+  { id: 'em_chamas', family: 'Elementais', name: 'Em Chamas / Incendiário', desc: 'Imune a fogo; golpe corpo a corpo incendeia o alvo (1d4/turno até gastar Ação Principal).' },
+  { id: 'eletrificado', family: 'Elementais', name: 'Corpo Eletrificado', desc: 'Atacar com metal/desarmado causa 1d4 elétrico; 1x/cena arco 1d6 + Paralisado (DT 10).' },
+  { id: 'aura_gelida', family: 'Elementais', name: 'Aura Gélida / Criogênico', desc: 'Adjacentes sofrem Hipotermia até se afastarem (-3m se usar Roupa de Frio).' },
+  { id: 'radioativo', family: 'Elementais', name: 'Emissão Radioativa', desc: 'Em 4,5m sem Traje Químico: 1 dano/rodada (ignora PP) + 1 Estresse a cada 2 rodadas.' },
+  // Humanos e Táticos
+  { id: 'atirador_disciplinado', family: 'Humanos', name: 'Atirador Disciplinado', desc: 'Usa arma à distância e busca Cobertura Parcial (+2 Guarda).' },
+  { id: 'saqueador_covarde', family: 'Humanos', name: 'Saqueador Covarde', desc: 'Abaixo de 50% PV tenta recuar/render; -1 passo em Resiliência vs. Intimidação.' },
+  { id: 'lider_bando', family: 'Humanos', name: 'Líder de Bando', desc: '1x/rodada ordena até 2 aliados Menores a mover 3m ou ganhar +1 no próximo ataque.' },
+  { id: 'armadilheiro', family: 'Humanos', name: 'Armadilheiro', desc: '1d3 armadilhas ocultas no terreno (Percepção DT 10; 1d6 dano + Agarrado/Caído).' },
+  { id: 'fogo_cobertura', family: 'Humanos', name: 'Fogo de Cobertura', desc: 'Abdica de dano para impor -1 passo ou metade do deslocamento ao alvo e adjacentes.' },
+  { id: 'medico_campo', family: 'Humanos', name: 'Médico de Campo', desc: '1x/cena estabiliza aliado caído ou restaura 1d4 + 2 PV.' },
+  { id: 'escudo_humano', family: 'Humanos', name: 'Escudo Humano / Refém', desc: '+2 Guarda segurando refém; disparo que erre por 1–2 atinge o refém.' },
+  { id: 'franco_atirador', family: 'Humanos', name: 'Franco-Atirador', desc: 'Sem se mover na Preparação, ignora Cobertura Parcial e usa RA no dano.' },
+  { id: 'fanatico_implacavel', family: 'Humanos', name: 'Fanático / Implacável', desc: 'Nunca recua; abaixo de 50% PV ignora Intimidação e ganha +1 nos ataques.' },
+  { id: 'flanqueamento', family: 'Humanos', name: 'Tática de Flanqueamento', desc: '2+ aliados com este traço adjacentes ao mesmo alvo ganham +2 no acerto.' },
+  // Robôs
+  { id: 'chassi_mecanico', family: 'Robôs', name: 'Chassi Mecânico', desc: 'Imune a Fome, Sede, Asfixiado, venenos e sociais; +1d4 de dano elétrico.' },
+  { id: 'mira_assistida', family: 'Robôs', name: 'Mira Assistida', desc: 'Gasta Preparação para travar alvo: próximo disparo ignora Cobertura Parcial e usa RA.' },
+  { id: 'pem', family: 'Robôs', name: 'Pulso Eletromagnético (PEM)', desc: '1x/cena desativa eletrônicos em 9m por 2 rodadas e causa 1d6 elétrico adjacente.' },
+  { id: 'autodestruicao', family: 'Robôs', name: 'Protocolo de Autodestruição', desc: 'Em 0 PV, explode na próxima rodada em 4,5m (2d6+4; Reflexos DT 12 metade).' },
+  // Alienígenas
+  { id: 'sangue_acido', family: 'Alienígenas', name: 'Sangue Ácido', desc: 'Dano cortante/perfurante corpo a corpo espirra 1d4 ácido e reduz -1 PP da proteção.' },
+  { id: 'escalada_predatoria', family: 'Alienígenas', name: 'Escalada Predatória', desc: 'Anda em paredes/tetos e salta até 6m ignorando terreno difícil.' },
+  { id: 'vinculo_colmeia', family: 'Alienígenas', name: 'Vínculo de Colmeia', desc: 'Visão compartilhada; nenhuma fica Desprevenida e +1 em Percepção vs. Furtividade.' },
+  { id: 'plasma', family: 'Alienígenas', name: 'Armamento de Plasma', desc: 'Disparos ignoram até 2 PP e deixam o alvo/quadrado em chamas por 1 rodada (1d4).' },
+  // Sobrenaturais
+  { id: 'intangivel', family: 'Sobrenaturais', name: 'Intangível / Etéreo', desc: 'Atravessa paredes; sofre metade do dano de armas físicas comuns.' },
+  { id: 'sussurros_mente', family: 'Sobrenaturais', name: 'Sussurros na Mente', desc: 'Na Preparação, ALMA + Resiliência DT 10 ou +1 Estresse e rola Efeito Temporário.' },
+  { id: 'dreno_vital', family: 'Sobrenaturais', name: 'Dreno Vital', desc: 'Cura metade do dano causado aos PV e impõe Exausto por 1 rodada.' },
+  { id: 'passo_sombras', family: 'Sobrenaturais', name: 'Passo nas Sombras', desc: 'Na Preparação, teleporta até 9m entre sombras sem ataques de oportunidade.' },
+  // Psicológicos e Gerais
+  { id: 'presenca_aterradora', family: 'Psicológicos', name: 'Presença Aterradora', desc: 'Ao avistar, ALMA + Resiliência (DT 10/13) ou recebe Dado de Medo (d6/d8/d10).' },
+  { id: 'imune_dor', family: 'Psicológicos', name: 'Imune à Dor', desc: 'Ignora penalidades de ferimentos, intimidação e efeitos mentais; só para em 0 PV.' },
+  { id: 'camuflagem', family: 'Psicológicos', name: 'Camuflagem / Mimetismo', desc: 'Disparos sofrem -1 passo contra ela; Percepção exige DT 13.' }
+];
+
+export const BESTIARY_PRESETS = [
+  { id: 'errante', name: 'Infectado Errante', category: 'Zumbi', chassis: 'menor', profile: 'instintivo', pv: 10, pp: 0, guard: 7, speed: '6m (4q)', traits: ['mordida_infecciosa', 'imune_dor'] },
+  { id: 'corredor', name: 'Corredor', category: 'Zumbi', chassis: 'perigosa', profile: 'instintivo', pv: 18, pp: 0, guard: 9, speed: '12m (8q)', traits: ['veloz', 'agarrao_mortal'] },
+  { id: 'inchado', name: 'Inchado', category: 'Zumbi', chassis: 'perigosa', profile: 'calculista', pv: 24, pp: 1, guard: 8, speed: '6m (4q)', traits: ['instavel_inchado', 'grito_atrator'] },
+  { id: 'brutamontes', name: 'Brutamontes Mutante', category: 'Zumbi', chassis: 'brutal', profile: 'instintivo', pv: 42, pp: 4, guard: 10, speed: '9m (6q)', traits: ['carapaca', 'investida_brutal', 'recusa_cair', 'presenca_aterradora'] },
+  { id: 'saqueador', name: 'Saqueador de Estrada', category: 'Humano', chassis: 'menor', profile: 'oportunista', pv: 12, pp: 0, guard: 9, speed: '9m (6q)', traits: ['atirador_disciplinado', 'saqueador_covarde'] },
+  { id: 'automato', name: 'Autômato de Patrulha', category: 'Robô', chassis: 'perigosa', profile: 'calculista', pv: 22, pp: 3, guard: 9, speed: '9m (6q)', traits: ['chassi_mecanico', 'carapaca', 'mira_assistida', 'pem'] },
+  { id: 'xenomorfo', name: 'Predador Xenomorfo', category: 'Alienígena', chassis: 'brutal', profile: 'oportunista', pv: 36, pp: 2, guard: 10, speed: '12m (8q)', traits: ['sangue_acido', 'escalada_predatoria', 'camuflagem'] },
+  { id: 'vulto', name: 'Vulto do Colapso', category: 'Sobrenatural', chassis: 'perigosa', profile: 'oportunista', pv: 20, pp: 0, guard: 10, speed: '9m (6q)', traits: ['intangivel', 'sussurros_mente', 'passo_sombras', 'presenca_aterradora'] },
+  { id: 'miliciano', name: 'Miliciano Veterano', category: 'Humano', chassis: 'perigosa', profile: 'calculista', pv: 20, pp: 4, guard: 9, speed: '9m (6q)', traits: ['lider_bando', 'fogo_cobertura', 'fanatico_implacavel'] },
+  { id: 'cao_feral', name: 'Cão Feral / de Guarda', category: 'Animal', chassis: 'menor', profile: 'instintivo', pv: 10, pp: 0, guard: 8, speed: '12m (8q)', traits: ['matilha', 'faro_agucado', 'bote_feral'] },
+  { id: 'serpente', name: 'Predador Peçonhento', category: 'Animal', chassis: 'perigosa', profile: 'oportunista', pv: 16, pp: 0, guard: 9, speed: '9m (6q)', traits: ['peconha', 'emboscador', 'fera_territorial'] }
+];
+
+export const LOOT_TABLE = {
+  casa: {
+    name: 'Casa / Mercado',
+    common: ['1d4 Rações de Comida', '1d4 Águas Potáveis', 'Faca', 'Lanterna Tática', 'Pilhas e isqueiro'],
+    rare: ['Rádio Comunicador', 'Mochila Tática Reforçada', 'Revólver com 1d6 Munições Leves', 'Kit de Acampamento']
+  },
+  farmacia: {
+    name: 'Farmácia / Hospital',
+    common: ['1d4 usos de ataduras', '1 Antídoto / Antibiótico Básico', 'Luvas e álcool antisséptico'],
+    rare: ['Kit de Primeiros Socorros completo (3 usos)', 'Injeção de Adrenalina', 'Máscara de Gás / Respirador']
+  },
+  delegacia: {
+    name: 'Delegacia / Quartel',
+    common: ['1d6 Munições Leves', 'Bastão', 'Coldre Tático', 'Algemas / Lanterna'],
+    rare: ['Colete Policial (4 PP)', 'Capacete', 'Espingarda ou Carabina de Caça', 'Granada de Fragmentação']
+  },
+  oficina: {
+    name: 'Oficina / Ferro-Velho',
+    common: ['1d4 Materiais (Assentamento)', 'Martelo ou Pé de Cabra', 'Facão', 'Sucata e arame'],
+    rare: ['Caixa de Ferramentas Básica', 'Galão de Combustível (2 Cargas)', 'Kit de Reparo de Proteções', 'Traje Anti-Mordida']
+  }
+};
+
+export const OPTIONAL_RULES_LIST = [
+  { id: 'convencional', name: 'Testes Convencionais no Lugar de Minigames', desc: 'Substitui Destrancar, Hacking, Explosivos e Equilíbrio por testes padrão (Gazua evita -1 passo).' },
+  { id: 'infeccao', name: 'Relógio de Infecção (Contágio Letal)', desc: 'Mordidas criam relógio de 4 estágios (Febre → Delírio → Colapso → Ponto Sem Volta).' },
+  { id: 'ferimentos_graves', name: 'Ferimentos Graves (Modo Brutal)', desc: 'Críticos ou quedas a 0 PV geram sequela física em 1d6 até tratamento em Descanso Seguro.' },
+  { id: 'dado_recurso', name: 'Dado de Recurso (Suprimentos Abstratos)', desc: 'Munição, comida, água e combustível usam dado d4–d12 que cai 1 passo em 1–2.' },
+  { id: 'zonas', name: 'Combate por Zonas (Teatro da Mente)', desc: 'Usa Engajado, Próximo, Distante e Extremo no lugar de metros/quadrados.' },
+  { id: 'sobrecarga_prog', name: 'Sobrecarga Progressiva', desc: 'Permite +4 slots extras com Exausto e metade do deslocamento antes de zerar em 0m.' },
+  { id: 'sobrevivencia_pura', name: 'Modo Sobrevivência Pura (One-Shots)', desc: 'Criação aleatória via 1d3 Tipo, 1d3 Estilo e 1d20 Arquétipo.' }
+];
+
+export const SERIOUS_INJURIES_TABLE = [
+  { roll: 1, title: 'Hemorragia', desc: 'Perde 1 PV/rodada até ser estancada (Ação Principal, Medicina DT 7).' },
+  { roll: 2, title: 'Braço Ferido', desc: '-1 passo em ataques e tarefas manuais com uma mão (impede armas Pesadas).' },
+  { roll: 3, title: 'Perna Fraturada', desc: 'Deslocamento reduzido pela metade e -1 passo em Atletismo e Reflexos.' },
+  { roll: 4, title: 'Concussão', desc: '-1 passo em INTELECTO e Percepção até Descanso Seguro.' },
+  { roll: 5, title: 'Costelas Quebradas', desc: 'Sempre que sofrer dano físico, recebe +1 ponto de dano adicional.' },
+  { roll: 6, title: 'Corte Superficial', desc: 'Deixa cicatriz marcante e impõe +1 Marcador de Estresse.' }
+];
+
+export const INFECTION_STAGES = [
+  { stage: 0, name: 'Saudável', desc: 'Sem sinais de contágio.' },
+  { stage: 1, name: '1. Febre', desc: '+1 Estresse e -1 fixo em testes físicos.' },
+  { stage: 2, name: '2. Delírio', desc: 'Condição Exausto + Dado de Medo (d6).' },
+  { stage: 3, name: '3. Colapso', desc: '-1 passo em CORPO e INTELECTO; perde 2 PV/dia.' },
+  { stage: 4, name: '4. Ponto Sem Volta', desc: 'O sobrevivente sucumbe à infecção.' }
 ];
