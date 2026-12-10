@@ -1,4 +1,4 @@
-const CACHE_NAME = 'declinio-rpg-alfa-v4';
+const CACHE_NAME = 'declinio-rpg-alfa-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -27,16 +27,13 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  // Ignorar requisições que não sejam GET (ex: escritas POST do Firestore)
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Ignorar domínios externos de autenticação, Firestore e APIs do Google
   if (url.origin !== self.location.origin) {
     return;
   }
 
-  // Network-First para arquivos locais: garante atualizações imediatas com fallback offline
   event.respondWith(
     fetch(req)
       .then((response) => {
