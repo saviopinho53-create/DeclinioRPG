@@ -237,6 +237,7 @@
                 <span id="dying-dt-badge" class="font-mono text-xs font-black px-2 py-1 bg-red-700 text-white rounded-sm">DT 12</span>
               </div>
               <button onclick="stabilizeSurvivor()" class="btn-tactical px-2.5 py-1 text-[10px] rounded-sm">✚ Estabilizar (+1 PV)</button>
+              <button id="btn-duro-matar" onclick="useDuroDeMatar()" class="hidden btn-danger px-2.5 py-1 text-[10px] rounded-sm" title="Gasta 5 PC e +2 Estresse para ficar com 1 PV (Inconsciente)">💀 Duro de Matar</button>
             </div>
           </div>
         </div>
@@ -737,6 +738,12 @@
           </label>
         </div>
 
+        <!-- Contextual Abilities Bar (Pre-Roll) -->
+        <div id="roller-abilities-bar" class="hidden dossier-box p-2.5 rounded-sm space-y-1.5">
+          <div class="font-mono text-[10px] font-black uppercase opacity-80">⚡ Habilidades Aplicáveis a Este Teste</div>
+          <div id="roller-abilities-list" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
         <!-- Preview & Roll Button -->
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div id="roller-pool-preview" class="font-mono text-xs font-bold opacity-85"></div>
@@ -993,6 +1000,7 @@
           <input type="checkbox" id="damage-ignore-pp" onchange="updateDamagePreview()" class="accent-red-700" />
           <span>Ignorar Pontos de Proteção (ex.: queda, veneno, Sacrifício Necessário)</span>
         </label>
+        <div id="damage-abilities-box" class="hidden dossier-box p-2.5 rounded-sm space-y-1.5"></div>
         <div id="damage-preview-box" class="dossier-box p-3 rounded-sm font-mono text-xs space-y-1"></div>
         <div class="flex justify-end gap-2 pt-1">
           <button onclick="closeDamageModal()" class="btn-tactical px-3 py-1.5 text-xs rounded-sm">Cancelar</button>
