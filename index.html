@@ -148,6 +148,9 @@
           <button onclick="openCreationWizard(false)" class="btn-tactical px-2.5 py-1.5 text-xs rounded-sm edit-only" title="Abrir Guia Passo a Passo para esta ficha">
             🧭 Guia
           </button>
+          <button id="paranormal-mode-btn" onclick="toggleParanormalMode()" class="btn-tactical px-2.5 py-1.5 text-xs rounded-sm" title="Ativar ou desativar o Suplemento Paranormal nesta ficha">
+            🕯 Paranormal: Off
+          </button>
           <span id="sheet-cloud-indicator" class="font-mono text-[10px] font-bold px-2 py-1 border border-current rounded-sm hidden sm:inline-block opacity-80">
             Local
           </span>
@@ -280,6 +283,13 @@
                 <option value="inspirador">Inspirador (+ALMA)</option>
               </select>
               <p id="tipo-summary" class="text-[10px] opacity-75 mt-1 leading-tight">Escolha o Tipo para definir PV, PC e perícias iniciais.</p>
+              <div id="tocado-attr-wrap" class="hidden mt-1.5 flex items-center gap-1.5">
+                <span class="font-mono text-[10px] font-bold uppercase text-purple-700 dark:text-purple-400">Bônus Tocado:</span>
+                <select id="select-tocado-attr" onchange="setTocadoAttr(this.value)" class="dossier-input px-1.5 py-0.5 text-[10px] font-bold rounded-sm">
+                  <option value="alma">+1 Passo ALMA</option>
+                  <option value="corpo">+1 Passo CORPO</option>
+                </select>
+              </div>
             </div>
 
             <div>
@@ -294,7 +304,7 @@
             </div>
 
             <div>
-              <label class="block font-mono text-[10px] font-bold uppercase tracking-wider opacity-75 mb-1">Arquétipo (20)</label>
+              <label class="block font-mono text-[10px] font-bold uppercase tracking-wider opacity-75 mb-1">Arquétipo (<span id="arquetipo-count-label">25</span>)</label>
               <select id="select-arquetipo" onchange="changeArquetipo(this.value)" class="dossier-input w-full px-2 py-1.5 text-xs font-bold rounded-sm">
                 <option value="">-- Selecione --</option>
               </select>
@@ -483,7 +493,7 @@
         <div>
           <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-current pb-1.5 mb-2.5 gap-2">
             <div>
-              <h3 class="font-mono text-sm font-black uppercase tracking-wider">PERÍCIAS (26) <span class="font-normal text-xs opacity-75">— Clique para rolar</span></h3>
+              <h3 class="font-mono text-sm font-black uppercase tracking-wider">PERÍCIAS (<span id="skills-count-label">26</span>) <span class="font-normal text-xs opacity-75">— Clique para rolar</span></h3>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 no-print">
               <input type="text" id="skill-search-input" oninput="renderSkills()" placeholder="Buscar perícia..." class="dossier-input px-2 py-1 text-[11px] rounded-sm w-36 sm:w-44" />
@@ -556,6 +566,9 @@
             </details>
           </div>
         </div>
+
+        <!-- PARANORMAL MODULE PANEL (RITUALS & CORRUPTION POWERS) -->
+        <div id="paranormal-panel" class="hidden dossier-box p-3.5 rounded-sm mb-5 border-purple-700/70"></div>
 
         <!-- BOTTOM ROW: INVENTÁRIO & SLOTS DE CARGA -->
         <div class="dossier-box p-3.5 rounded-sm">
